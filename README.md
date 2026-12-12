@@ -153,24 +153,20 @@ https://frappe-brewery.lubus.in/index/apps.json
 
 The registry is automatically downloaded into the `bin/` directory as a build asset during `npm install` and parsed at runtime. The generated registry file is excluded from version control.
 
-## Scripts
+## Support
 
-- `npm start` - launch Electron app in development mode
-- `npm run lint` - run ESLint
-- `npm run lint:fix` - auto-fix lint issues where possible
-- `npm run typecheck` - run TypeScript checks
-- `npm run test` - run Vitest suite
-- `npm run release` - build and validate platform release artifacts
-- `npm run icons:generate` - auto-generate platform icons
-- `npm run dev:reset-state` - factory reset development environment
+This is an open-source project built and maintained by [LUBUS](https://lubus.in) in our own time alongside client work. We respond when we can, and clear, reproducible reports get the fastest answers.
 
-## Project Structure
+* **Community Help:** Have a question, hit a bug, or want to suggest a feature? [Open an issue](../../issues) or [start a discussion](../../discussions) and we’ll point you in the right direction.
+* **Commercial Support:** Need dedicated assistance, custom development, or priority support for your organization? [Book a call](https://book.lubus.in/).
+* **Sponsor:** This project stays open and free. If it saves you time or powers your work, [sponsoring on GitHub](https://github.com/sponsors/lubusIN) buys us more time to ship improvements, fix issues faster, and share more tools with the community.
 
-- `src/main` - Electron main process
-- `src/main/preload.ts` - preload bridge
-- `src/renderer` - Vue renderer app
-- `src/shared` - shared contracts/types between processes
-- `tests` - unit/integration tests
+## Contributing
+
+Contributions are welcome!
+
+* **Guidelines:** Review our [Contributing Guidelines](https://github.com/lubusIN/.github/blob/main/CONTRIBUTING.md) before getting started.
+* **Security:** Found a vulnerability? Please follow our [Security Policy](https://github.com/lubusIN/.github/blob/main/SECURITY.md) instead of opening a public issue.
 
 ## More Frappe Tools
 
@@ -180,14 +176,14 @@ Explore more open-source tools we're building for the Frappe ecosystem.
   <tr>
     <td width="50%" valign="top">
       <a href="https://github.com/lubusIN/frappe-playground">
-        <img src="https://raw.githubusercontent.com/lubusIN/frappe-playground/main/.github/assets/logo.svg" alt="Frappe Playground" height="60">
+        <img src="https://raw.githubusercontent.com/lubusIN/frappe-playground/main/.github/assets/logo.svg" alt="Frappe Playground" height="50">
       </a>
       <br>
       Run Frappe entirely in your browser.
     </td>
     <td width="50%" valign="top">
       <a href="https://github.com/lubusIN/frappe-brewery">
-        <img src="https://raw.githubusercontent.com/lubusIN/frappe-brewery/main/.github/assets/logo.svg" alt="Frappe Brewery" height="60">
+        <img src="https://raw.githubusercontent.com/lubusIN/frappe-brewery/main/.github/assets/logo.svg" alt="Frappe Brewery" height="50">
       </a>
       <br>
       An open app registry for the Frappe Apps.
@@ -197,14 +193,14 @@ Explore more open-source tools we're building for the Frappe ecosystem.
   <tr>
     <td width="50%" valign="top">
       <a href="https://github.com/lubusIN/frappe-vault">
-        <img src="https://raw.githubusercontent.com/lubusIN/frappe-vault/main/.github/assets/logo.svg" alt="Frappe Vault" height="60">
+        <img src="https://raw.githubusercontent.com/lubusIN/frappe-vault/main/.github/assets/logo.svg" alt="Frappe Vault" height="50">
       </a>
       <br>
       Manage secrets and passwords with Frappe.
     </td>
     <td width="50%" valign="top">
       <a href="https://github.com/lubusIN/wp-frappe-data-store">
-        <img src="https://raw.githubusercontent.com/lubusIN/wp-frappe-data-store/main/.github/assets/logo.svg" alt="WP Frappe Data Store" height="60">
+        <img src="https://raw.githubusercontent.com/lubusIN/wp-frappe-data-store/main/.github/assets/logo.svg" alt="WP Frappe Data Store" height="50">
       </a>
       <br>
       React Data store for WordPress.
