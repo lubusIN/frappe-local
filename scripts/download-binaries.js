@@ -171,9 +171,7 @@ function extractZip(zipPath, targetDir) {
   if (platform === 'darwin' || platform === 'linux') {
     execSync(`unzip -o ${quoteShell(zipPath)} -d ${quoteShell(targetDir)}`);
   } else if (platform === 'win32') {
-    const escapedZipPath = zipPath.replace(/'/g, "''");
-    const escapedTargetDir = targetDir.replace(/'/g, "''");
-    execSync(`powershell -NoProfile -Command "Expand-Archive -Force -Path '${escapedZipPath}' -DestinationPath '${escapedTargetDir}'"`);
+    execSync(`tar -xf ${quoteShell(zipPath)} -C ${quoteShell(targetDir)}`);
   }
 }
 
