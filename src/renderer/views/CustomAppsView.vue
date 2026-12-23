@@ -45,7 +45,7 @@
     >
       <template #cell="{ column, row }">
         <template v-if="column.key === 'name'">
-          <div class="flex items-center gap-3">
+          <div class="flex min-w-0 items-center gap-3">
             <div class="flex size-8 items-center justify-center overflow-hidden rounded-4 bg-ink-gray-1 border border-ink-gray-2 text-ink-gray-5 flex-shrink-0">
               <img
                 v-if="row.icon && !imageErrors[row.id]"
@@ -89,7 +89,7 @@
         
         <template v-else-if="column.key === 'source'">
           <div
-            class="truncate text-xs text-ink-gray-6 max-w-xs"
+            class="min-w-0 truncate text-xs text-ink-gray-6"
             :title="row.source"
           >
             {{ formatSource(row.source) }}
@@ -195,9 +195,9 @@ const showAddModal = ref(false);
 const imageErrors = ref<Record<string, boolean>>({});
 
 const appColumns = [
-  { label: 'App', key: 'name', width: 'minmax(240px, 2fr)' },
-  { label: 'Type', key: 'type', width: '100px' },
-  { label: 'Source', key: 'source', width: 'minmax(200px, 1.5fr)' },
+  { label: 'App', key: 'name', width: 'minmax(200px, 1fr)' },
+  { label: 'Type', key: 'type', width: '88px' },
+  { label: 'Source', key: 'source', width: 'minmax(160px, 240px)' },
   { label: '', key: 'actions', width: '48px', align: 'right' },
 ] satisfies object[];
 

@@ -31,6 +31,9 @@ jobs:
   build:
     name: Build (${{ matrix.name }})
     runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        working-directory: frappe-local
     strategy:
       fail-fast: false
       matrix:
@@ -53,14 +56,30 @@ jobs:
             artifact: windows-x64
 
     steps:
-      - name: Checkout repository
+      - name: Checkout frappe-local
         uses: actions/checkout@v6
+        with:
+          path: frappe-local
+
+      # Temporary until @lubusin/frappe-extract is published to npm
+      - name: Checkout frappe-brewery
+        uses: actions/checkout@v6
+        with:
+          repository: lubusIN/frappe-brewery
+          path: frappe-brewery
 
       - name: Setup Node.js
         uses: actions/setup-node@v6
         with:
           node-version: 22
           cache: 'npm'
+          cache-dependency-path: frappe-local/package-lock.json
+
+      - name: Build @lubusin/frappe-extract
+        working-directory: frappe-brewery/packages/extract
+        run: |
+          npm install --no-audit --no-fund
+          npm run build
 
       - name: Verify runner architecture
         env:
@@ -98,14 +117,14 @@ jobs:
         with:
           name: frappe-local-${{ matrix.artifact }}
           path: |
-            release-artifacts/*.dmg
-            release-artifacts/*.zip
-            release-artifacts/*.exe
-            release-artifacts/*.deb
-            release-artifacts/*.rpm
-            release-artifacts/*.AppImage
-            release-artifacts/*.blockmap
-            release-artifacts/latest*.yml
+            frappe-local/release-artifacts/*.dmg
+            frappe-local/release-artifacts/*.zip
+            frappe-local/release-artifacts/*.exe
+            frappe-local/release-artifacts/*.deb
+            frappe-local/release-artifacts/*.rpm
+            frappe-local/release-artifacts/*.AppImage
+            frappe-local/release-artifacts/*.blockmap
+            frappe-local/release-artifacts/latest*.yml
           if-no-files-found: error
           retention-days: 1
 

@@ -32,7 +32,7 @@ export const getBenchComposePath = (benchPath: string): string =>
  */
 export const getImageTag = (): string => {
   // TODO: add config and auto update
-  return `docker.io/frappe/bench:v5.31.0`;
+  return `docker.io/frappe/bench:v5.32.0`;
 };
 
 export interface BenchComposeOptions {

@@ -53,6 +53,7 @@
     "zod": "^3.24.2"
   },
   "dependencies": {
+    "@lubusin/frappe-extract": "file:../frappe-brewery/packages/extract",
     "dugite": "^3.2.2",
     "electron-updater": "^6.8.9"
   },

@@ -119,7 +119,7 @@ app_description = "App from github"
     expect(result.description).toBe('App from github');
     expect(result.icon).toBeUndefined();
     expect(result.branch).toBe('develop');
-    expectGitCommand(['ls-remote', '--symref', 'https://github.com/frappe/github_app.git', 'HEAD']);
+    expectGitCommand(['ls-remote', '--symref', '--', 'https://github.com/frappe/github_app.git', 'HEAD']);
     expectGitCommand(['clone', '--depth', '1', 'https://github.com/frappe/github_app.git', expect.any(String)]);
   });
 

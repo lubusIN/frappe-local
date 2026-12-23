@@ -421,10 +421,13 @@ export const orchestrateBenchAppChanges = (
 
           if (pauseResult.code === 0) {
             context.completeStep('pause-bench', 'Background processes paused');
+          } else if (pauseResult.code === 1) {
+            context.completeStep('pause-bench', 'Background processes were not running');
           } else {
+            const detail = (pauseResult.stderr || pauseResult.stdout).trim();
             context.log(
               'warning',
-              `Could not pause background processes: ${pauseResult.stderr || pauseResult.stdout}`,
+              detail ? `Could not pause background processes: ${detail}` : `Could not pause background processes (exit code ${pauseResult.code})`,
               'pause-bench'
             );
             context.completeStep('pause-bench', 'Background processes were not running');
