@@ -18,6 +18,7 @@
     "docs:preview": "vitepress preview docs",
     "dev:reset-state": "node scripts/reset-dev-state.js",
     "postinstall": "node scripts/download-binaries.js",
+    "sync:catalog": "node scripts/sync-catalog.js",
     "docs:screenshots": "node scripts/docs/screenshots.js"
   },
   "author": "lubus <ajit@lubus.in>",

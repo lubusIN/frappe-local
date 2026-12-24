@@ -148,17 +148,21 @@
                   </div>
                 </div>
               </ListCell>
-              <ListCell class="self-center justify-end">
+              <ListCell class="self-start justify-end pt-3.5">
                 <div class="flex items-center gap-1.5 shrink-0">
                   <span
                     v-if="isResourceBusy(site.id)"
                     class="inline-block size-3 rounded-full border-[1.5px] border-ink-gray-6 border-r-transparent animate-spin"
                   />
+                  <span
+                    v-else-if="getBenchVersion(site.benchId)"
+                    class="text-xs font-mono text-ink-gray-5"
+                  >{{ getBenchVersion(site.benchId) }}</span>
                   <Button
                     v-if="isBenchRunning(site.benchId)"
                     variant="ghost"
                     :icon="'lucide-external-link'"
-                    class="!size-7 transition-opacity"
+                    class="!size-7 -my-1.5 transition-opacity"
                     :class="[modelValue === site.id ? 'text-ink-gray-9 opacity-100' : 'text-ink-gray-5 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:text-ink-gray-9']"
                     tooltip="Open in Browser"
                     :disabled="!isBenchRunning(site.benchId) || updating || isResourceBusy(site.id) || (site.status !== 'ready' && site.status !== 'failure')"
@@ -226,6 +230,10 @@ const clearFilters = () => {
 const getBenchName = (id: string) => {
   const bench = props.allBenches.find((b) => b.id === id);
   return bench ? bench.name : id;
+};
+
+const getBenchVersion = (id: string) => {
+  return props.allBenches.find((b) => b.id === id)?.frappeVersion;
 };
 
 const isBenchRunning = (benchId: string) => {

@@ -37,6 +37,7 @@ export const AppCompatibilitySchema = z.object({
   minimumFrappeVersion: nonEmptyString.optional(),
   maximumFrappeVersion: nonEmptyString.optional(),
   supportedBenchVersions: z.array(nonEmptyString).optional(),
+  frappeCoreByBranch: z.record(nonEmptyString).optional(),
 });
 
 export const AppCategorySchema = z.enum([
@@ -56,13 +57,27 @@ export const AppSchema = z.object({
   source: nonEmptyString,
   installBranch: nonEmptyString.optional(),
   installBranches: z.record(nonEmptyString).optional(),
+  requiredApps: z.array(nonEmptyString).optional(),
   version: nonEmptyString,
   category: AppCategorySchema.default('other'),
   categories: z.array(z.string()).optional(),
+  website: z.string().optional(),
+  documentation: z.string().optional(),
+  stars: z.number().int().min(0).optional(),
+  releases: z.string().optional(),
   license: z.string().optional(),
   verified: z.boolean().optional(),
   icon: nonEmptyString.optional(),
   compatibility: AppCompatibilitySchema,
+});
+
+export const AppReleaseSchema = z.object({
+  version: nonEmptyString,
+  branch: nonEmptyString,
+  commit: nonEmptyString,
+  frappe_core: nonEmptyString,
+  dependencies: z.record(z.string()).optional(),
+  channel: z.enum(['stable', 'beta', 'nightly']),
 });
 
 export const CustomAppSchema = z.object({
@@ -73,6 +88,10 @@ export const CustomAppSchema = z.object({
   type: z.enum(['github', 'local']),
   source: nonEmptyString,
   branch: z.string().optional(),
+  installBranches: z.record(nonEmptyString).optional(),
+  requiredApps: z.array(nonEmptyString).optional(),
+  releases: z.array(AppReleaseSchema).optional(),
+  compatibility: AppCompatibilitySchema.optional(),
   icon: z.string().optional(),
   license: z.string().optional(),
   timestamps: TimestampsSchema,

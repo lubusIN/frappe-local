@@ -1,10 +1,11 @@
 import { DEFAULT_HTTP_PORT, execPromise, getBinaryPath } from '@frappe-local/main/utils';
-import { errorMessage } from '@frappe-local/shared/core';
+import { checkAppFrappeCompatibility, errorMessage } from '@frappe-local/shared/core';
 import path from 'node:path';
 import fs from 'node:fs';
 import { getTaskRunner, type TaskExecutionContext } from '../task-runner';
 import { ensureRuntimeRunning, getRuntimeEnv, getLastRuntimeError } from '../runtime-service';
-import type { AppCatalogItem, Bench, CustomAppItem } from '@frappe-local/shared/domain';
+import type { AppCatalogItem, Bench, CreateCustomAppInput, CustomAppItem } from '@frappe-local/shared/domain';
+import { extractGithubAppMetadata } from '../custom-app-extractor';
 import { IDLE_TIMEOUT_MS, MAX_WALL_CLOCK_MS, QUICK_IDLE_TIMEOUT_MS, QUICK_MAX_TIMEOUT_MS, TASK_CANCELLABLE_AFTER_MS } from '@frappe-local/main/constants';
 import { benchComposeArgs, composeBenchArgs, composeExecArgs, ensureBenchComposeWritten, getBenchComposePath, getComposeProjectName } from '@frappe-local/main/utils/podman';
 import {
@@ -19,6 +20,127 @@ import {
   ensureBenchSocketioPort
 } from './utils';
 
+const inferRequiredAppRepoUrl = (dep: string): string => {
+  const trimmed = dep.trim();
+  if (/^https?:\/\//i.test(trimmed) || /^git@/i.test(trimmed)) {
+    return trimmed;
+  }
+  if (/^[a-z\d_.-]+\/[a-z\d_.-]+$/i.test(trimmed)) {
+    return `https://github.com/${trimmed.replace(/\.git$/i, '')}`;
+  }
+  return `https://github.com/frappe/${trimmed}`;
+};
+
+export const resolveRequiredAppsOrder = async (options: {
+  requestedApps: readonly string[];
+  installedApps?: readonly string[];
+  appCatalogRepo?: { findById?: (id: string) => Promise<AppCatalogItem | null> };
+  customAppsList: readonly CustomAppItem[];
+  onMissingRequiredApp?: (dep: string, requiredBy: string) => Promise<CustomAppItem | null>;
+}): Promise<string[]> => {
+  const { requestedApps, installedApps = [], appCatalogRepo, customAppsList, onMissingRequiredApp } = options;
+
+  const mutableCustomApps = [...customAppsList];
+  const installedSet = new Set<string>(['frappe']);
+  for (const app of installedApps) {
+    installedSet.add(app.trim().toLowerCase());
+  }
+
+  const ordered: string[] = [];
+  const visited = new Set<string>();
+  const visiting = new Set<string>();
+
+  const findCustomApp = (idOrName: string): CustomAppItem | undefined => {
+    const normalized = idOrName.trim().toLowerCase();
+    return mutableCustomApps.find(
+      (candidate) => candidate.id.toLowerCase() === normalized || candidate.name.toLowerCase() === normalized
+    );
+  };
+
+  const visit = async (appId: string, requiredBy?: string): Promise<void> => {
+    const normalized = appId.trim().toLowerCase();
+    if (!normalized || normalized === 'frappe' || visited.has(normalized) || visiting.has(normalized)) {
+      return;
+    }
+
+    let customApp = findCustomApp(appId);
+    const catalogItem = !customApp && appCatalogRepo?.findById
+      ? await appCatalogRepo.findById(appId)
+      : null;
+
+    if (requiredBy && !customApp && !catalogItem && onMissingRequiredApp) {
+      const added = await onMissingRequiredApp(appId, requiredBy);
+      if (added) {
+        mutableCustomApps.push(added);
+        customApp = added;
+      }
+    }
+
+    if (requiredBy && !customApp && !catalogItem) {
+      throw new Error(
+        `Missing required app "${appId}" (required by "${requiredBy}"). Could not add it automatically — please add "${appId}" to My Apps first, then try again.`
+      );
+    }
+
+    const canonicalKey = customApp ? customApp.id.toLowerCase() : normalized;
+    const slugKey = customApp ? customApp.name.toLowerCase() : normalized;
+    if (visited.has(canonicalKey)) return;
+
+    visiting.add(normalized);
+    visiting.add(canonicalKey);
+
+    const requiredApps = customApp?.requiredApps ?? catalogItem?.requiredApps ?? [];
+    for (const dep of requiredApps) {
+      const depNormalized = dep.trim().toLowerCase();
+      if (!depNormalized || depNormalized === 'frappe') continue;
+      if (installedSet.has(depNormalized)) continue;
+      await visit(dep, customApp?.name ?? catalogItem?.id ?? appId);
+    }
+
+    visiting.delete(normalized);
+    visiting.delete(canonicalKey);
+    visited.add(normalized);
+    visited.add(canonicalKey);
+    visited.add(slugKey);
+
+    // Avoid re-installing dependencies that are already present on the bench
+    if (requiredBy && (installedSet.has(canonicalKey) || installedSet.has(slugKey))) {
+      return;
+    }
+
+    ordered.push(customApp ? customApp.id : appId);
+  };
+
+  for (const app of requestedApps) {
+    await visit(app);
+  }
+
+  return ordered;
+};
+
+const readBenchInstalledFrappeVersion = (benchPath: string, fallback: string): string => {
+  try {
+    const initPath = path.join(benchPath, 'apps', 'frappe', 'frappe', '__init__.py');
+    if (fs.existsSync(initPath)) {
+      const content = fs.readFileSync(initPath, 'utf8');
+      const match = content.match(/^[ \t]*__version__\s*=\s*["']([^"']+)["']/m);
+      if (match?.[1]) return match[1].trim();
+    }
+  } catch {
+    // Fall back to bench.frappeVersion
+  }
+  return fallback;
+};
+
+const isInstalledAppDirectory = (appFolderPath: string, appSlug: string): boolean => {
+  if (!fs.existsSync(appFolderPath)) return false;
+  return (
+    fs.existsSync(path.join(appFolderPath, 'pyproject.toml')) ||
+    fs.existsSync(path.join(appFolderPath, 'setup.py')) ||
+    fs.existsSync(path.join(appFolderPath, appSlug, 'hooks.py'))
+  );
+};
+
 export const fetchBenchApps = async (
   context: TaskExecutionContext,
   options: {
@@ -28,7 +150,10 @@ export const fetchBenchApps = async (
     apps: readonly string[];
     bench: Bench;
     appCatalogRepo?: { findById?: (id: string) => Promise<AppCatalogItem | null> };
-    customAppsRepo?: { findAll?: () => Promise<CustomAppItem[]> };
+    customAppsRepo?: {
+      findAll?: () => Promise<CustomAppItem[]>;
+      create?: (input: CreateCustomAppInput) => Promise<CustomAppItem>;
+    };
     projectName: string;
     runtimeCmd: string;
     runtimeEnv: NodeJS.ProcessEnv;
@@ -57,10 +182,51 @@ export const fetchBenchApps = async (
   }
 
   const benchBranch = resolveBenchBranch(bench.frappeVersion);
+  const benchInstalledFrappeVersion = readBenchInstalledFrappeVersion(bench.path, bench.frappeVersion);
 
   const customAppsList = customAppsRepo?.findAll ? await customAppsRepo.findAll() : [];
 
-  const allTargetApps = Array.from(new Set([...(bench.apps ?? []), ...apps]));
+  const resolvedApps = await resolveRequiredAppsOrder({
+    requestedApps: apps,
+    installedApps: bench.apps ?? [],
+    appCatalogRepo,
+    customAppsList,
+    onMissingRequiredApp: customAppsRepo?.create
+      ? async (dep, requiredBy) => {
+          const repoUrl = inferRequiredAppRepoUrl(dep);
+          context.log('info', `Required app "${dep}" (needed by "${requiredBy}") not found in catalog or My Apps. Attempting to add from ${repoUrl}...`, stepId);
+          try {
+            const metadata = await extractGithubAppMetadata(repoUrl);
+            const created = await customAppsRepo.create!({
+              name: metadata.name,
+              title: metadata.title,
+              description: metadata.description || '',
+              type: 'github',
+              source: repoUrl,
+              branch: metadata.branch,
+              license: metadata.license,
+              requiredApps: metadata.requiredApps,
+              installBranches: metadata.installBranches,
+              releases: metadata.releases,
+              compatibility: metadata.compatibility,
+              icon: metadata.icon,
+            });
+            customAppsList.push(created);
+            context.log('info', `Added required app "${created.title || created.name}" to My Apps.`, stepId);
+            return created;
+          } catch (err) {
+            context.log('warning', `Could not automatically add required app "${dep}" from ${repoUrl}: ${errorMessage(err)}`, stepId);
+            return null;
+          }
+        }
+      : undefined,
+  });
+
+  if (resolvedApps.length > apps.length) {
+    context.log('info', `Resolved required app dependencies: ${resolvedApps.join(', ')}`, stepId);
+  }
+
+  const allTargetApps = Array.from(new Set([...(bench.apps ?? []), ...resolvedApps]));
   const localVolumes = await getLocalAppVolumes(allTargetApps, customAppsRepo);
   if (localVolumes.length > 0) {
     context.log('info', 'Ensuring local custom app volumes are mounted into the bench container...', stepId);
@@ -93,7 +259,7 @@ export const fetchBenchApps = async (
     await ensureBenchDevcontainer(bench.path, context, stepId, undefined, bench.id);
   }
 
-  for (const [index, app] of apps.entries()) {
+  for (const [index, app] of resolvedApps.entries()) {
     // Check if it's a custom app
     const customApp = customAppsList.find((candidate) => candidate.id === app || candidate.name === app);
     const appSlug = customApp ? customApp.name : app;
@@ -107,7 +273,7 @@ export const fetchBenchApps = async (
         // Wait, Frappe uses standard python paths. 
         // We will just tell bench to install it if it's not already installed.
         // Actually `bench get-app` clones it. If it's already mapped via docker-compose into `/workspace/apps/${appSlug}`, we just need to install it.
-        context.log('info', `[${index + 1}/${apps.length}] Installing local app ${appSlug}`, stepId);
+        context.log('info', `[${index + 1}/${resolvedApps.length}] Installing local app ${appSlug}`, stepId);
         // We use pip install -e and yarn install in the app folder
         const pipArgs = composeExecArgs(projectName, 'frappe', ['bench', 'pip', 'install', '-e', `apps/${appSlug}`]);
         const pipResult = await execPromise(runtimeCmd, pipArgs, bench.path, (out: string) => context.log('info', out, stepId), runtimeEnv, { idleTimeout: 5 * 60 * 1000, maxTimeout: MAX_WALL_CLOCK_MS });
@@ -145,19 +311,53 @@ export const fetchBenchApps = async (
         continue;
       } else {
         // GitHub Custom App
+        const appFolderPath = path.join(bench.path, 'apps', appSlug);
+        if (isInstalledAppDirectory(appFolderPath, appSlug)) {
+          context.log('info', `[${index + 1}/${resolvedApps.length}] App ${appSlug} already exists in bench, skipping get-app.`, stepId);
+          continue;
+        }
         const appSource = customApp.source;
-        const appBranch = customApp.branch || benchBranch;
-        context.log('info', `[${index + 1}/${apps.length}] Fetching custom app ${appSlug} via bench get-app (${appBranch})`, stepId);
-        getAppArgs = ['get-app', '--resolve-deps', '--overwrite', '--branch', appBranch, appSource];
+        const appBranch =
+          customApp.installBranches?.[benchBranch] ??
+          customApp.installBranches?.[bench.frappeVersion.trim().toLowerCase()] ??
+          customApp.branch ??
+          benchBranch;
+        const compat = checkAppFrappeCompatibility({
+          benchFrappeVersion: benchInstalledFrappeVersion,
+          targetBranch: appBranch,
+          frappeCoreByBranch: customApp.compatibility?.frappeCoreByBranch,
+        });
+        if (!compat.compatible) {
+          throw new Error(
+            `Cannot install "${appSlug}" (${appBranch}): ${compat.reason}. Update Frappe on this bench or use a compatible branch.`
+          );
+        }
+        context.log('info', `[${index + 1}/${resolvedApps.length}] Fetching custom app ${appSlug} via bench get-app (${appBranch})`, stepId);
+        getAppArgs = ['get-app', '--branch', appBranch, appSource];
       }
     } else {
       // Standard catalog app
+      const appFolderPath = path.join(bench.path, 'apps', appSlug);
+      if (isInstalledAppDirectory(appFolderPath, appSlug)) {
+        context.log('info', `[${index + 1}/${resolvedApps.length}] App ${appSlug} already exists in bench, skipping get-app.`, stepId);
+        continue;
+      }
       const catalogItem = appCatalogRepo?.findById ? await appCatalogRepo.findById(app) : null;
       const appSource = catalogItem?.source?.trim() || app;
       const appBranch = resolveCatalogBranch(catalogItem, bench.frappeVersion) ?? benchBranch;
+      const compat = checkAppFrappeCompatibility({
+        benchFrappeVersion: benchInstalledFrappeVersion,
+        targetBranch: appBranch,
+        frappeCoreByBranch: catalogItem?.compatibility?.frappeCoreByBranch,
+      });
+      if (!compat.compatible) {
+        throw new Error(
+          `Cannot install "${appSlug}" (${appBranch}): ${compat.reason}. Update Frappe on this bench or use a compatible branch.`
+        );
+      }
 
-      context.log('info', `[${index + 1}/${apps.length}] Fetching app ${app} via bench get-app (${appBranch})`, stepId);
-      getAppArgs = ['get-app', '--resolve-deps', '--overwrite', '--branch', appBranch, appSource];
+      context.log('info', `[${index + 1}/${resolvedApps.length}] Fetching app ${app} via bench get-app (${appBranch})`, stepId);
+      getAppArgs = ['get-app', '--branch', appBranch, appSource];
     }
 
     const args = composeBenchArgs(projectName, getAppArgs);

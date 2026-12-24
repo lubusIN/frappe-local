@@ -333,6 +333,11 @@ const onConfirm = async () => {
       type: appType.value,
       source: cleanSource,
       branch: metadata.branch,
+      license: metadata.license,
+      requiredApps: metadata.requiredApps,
+      installBranches: metadata.installBranches,
+      releases: metadata.releases,
+      compatibility: metadata.compatibility,
       icon: metadata.icon,
     });
     

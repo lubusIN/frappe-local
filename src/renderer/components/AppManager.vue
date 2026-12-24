@@ -127,16 +127,23 @@
                 >
                   Remove
                 </Button>
-                <Button
+                <Tooltip
                   v-else
-                  variant="outline"
-                  size="sm"
-                  :disabled="disabled || (loadingAppId !== null && loadingAppId !== app.appId)"
-                  :loading="loadingAppId === app.appId"
-                  @click.stop="emit('add-app', app.appId)"
+                  :text="app.supportText"
+                  :disabled="app.compatibilityStatus !== 'blocked'"
                 >
-                  Get
-                </Button>
+                  <span class="inline-flex">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      :disabled="disabled || app.compatibilityStatus === 'blocked' || (loadingAppId !== null && loadingAppId !== app.appId)"
+                      :loading="loadingAppId === app.appId"
+                      @click.stop="emit('add-app', app.appId)"
+                    >
+                      Get
+                    </Button>
+                  </span>
+                </Tooltip>
               </template>
               <template v-else-if="context === 'site'">
                 <Button
@@ -150,16 +157,23 @@
                 >
                   Uninstall
                 </Button>
-                <Button
+                <Tooltip
                   v-else
-                  variant="outline"
-                  size="sm"
-                  :disabled="disabled || (loadingAppId !== null && loadingAppId !== app.appId)"
-                  :loading="loadingAppId === app.appId"
-                  @click.stop="emit('install-app', app.appId)"
+                  :text="app.supportText"
+                  :disabled="app.compatibilityStatus !== 'blocked'"
                 >
-                  Install
-                </Button>
+                  <span class="inline-flex">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      :disabled="disabled || app.compatibilityStatus === 'blocked' || (loadingAppId !== null && loadingAppId !== app.appId)"
+                      :loading="loadingAppId === app.appId"
+                      @click.stop="emit('install-app', app.appId)"
+                    >
+                      Install
+                    </Button>
+                  </span>
+                </Tooltip>
               </template>
             </div>
           </div>
@@ -177,22 +191,6 @@
             >
               {{ app.description || 'No description provided' }}
             </p>
-            
-            <div
-              v-if="app.supportText"
-              class="mt-1"
-            >
-              <span
-                class="text-[10px] font-medium"
-                :class="{
-                  'text-ink-amber-5': app.compatibilityStatus === 'warning',
-                  'text-ink-red-7': app.compatibilityStatus === 'blocked',
-                  'text-ink-gray-6': app.compatibilityStatus !== 'warning' && app.compatibilityStatus !== 'blocked',
-                }"
-              >
-                {{ app.supportText }}
-              </span>
-            </div>
           </div>
 
           <!-- Footer: Source Badge & Source/License Text -->
@@ -224,9 +222,9 @@
 </template>
 
 <script setup lang="ts">
-import { FormControl, Button, Dropdown, Badge, toast } from 'frappe-ui';
+import { FormControl, Button, Dropdown, Badge, Tooltip, toast } from 'frappe-ui';
 import { computed, ref} from 'vue';
-import type { CatalogAppItem } from '@frappe-local/shared/core';
+import { checkAppFrappeCompatibility, type CatalogAppItem } from '@frappe-local/shared/core';
 import { useAppCatalogFilters, useBenches, useCustomApps, getAppPresentationMeta } from '@frappe-local/renderer/composables/data';
 import { useEditorStatus, useIpc } from '@frappe-local/renderer/composables/system';
 import { useAppHealth } from '@frappe-local/renderer/composables/system/useAppHealth';
@@ -392,10 +390,43 @@ const visibleCustomApps = computed(() => {
   });
 });
 
+const resolveBenchBranchKey = (frappeVersion?: string): string => {
+  const normalized = (frappeVersion ?? '').trim().toLowerCase();
+  if (normalized === 'develop') return 'develop';
+  const match = normalized.match(/^(?:version-|v)?(\d+)/);
+  return match?.[1] ? `version-${match[1]}` : normalized;
+};
+
+const getCoreCompatibility = (item: {
+  installBranches?: Record<string, string>;
+  branch?: string;
+  compatibility?: { frappeCoreByBranch?: Record<string, string> };
+}) => {
+  const benchVersion = props.frappeVersion?.trim();
+  if (!benchVersion) return { compatible: true as const, reason: '' };
+  const branchKey = resolveBenchBranchKey(benchVersion);
+  const targetBranch =
+    item.installBranches?.[branchKey] ??
+    item.installBranches?.[benchVersion.toLowerCase()] ??
+    item.branch ??
+    branchKey;
+  const result = checkAppFrappeCompatibility({
+    benchFrappeVersion: benchVersion,
+    targetBranch,
+    frappeCoreByBranch: item.compatibility?.frappeCoreByBranch,
+  });
+  return { compatible: result.compatible, reason: result.reason ?? '' };
+};
+
 const catalogAppItems = computed(() =>
   visibleItems.value.map((item) => {
     const compatibility = evaluateCompatibility(item as CatalogAppItem);
+    const coreCompat = getCoreCompatibility(item as CatalogAppItem);
     const isActive = props.activeAppIds.includes(item.id) || (props.context === 'site' && item.id === 'frappe');
+    const compatibilityStatus = !coreCompat.compatible ? 'blocked' as const : compatibility.status;
+    const supportText = !coreCompat.compatible
+      ? coreCompat.reason
+      : (compatibility.status === 'ok' ? '' : compatibility.message);
 
     return {
       ...item,
@@ -404,8 +435,8 @@ const catalogAppItems = computed(() =>
       name: item.id,
       disabled: props.disabled,
       isActive,
-      compatibilityStatus: compatibility.status,
-      supportText: compatibility.status === 'ok' ? '' : compatibility.message,
+      compatibilityStatus,
+      supportText,
       ...getAppPresentationMeta('registry'),
       sourceText: item.license || 'Unknown',
       sourceTitle: item.license || 'Unknown',
@@ -419,6 +450,7 @@ const customAppItems = computed(() =>
     const isActive = props.activeAppIds.includes(item.id) || props.activeAppIds.includes(item.name);
     const catalogMatch = (state.value.data || []).find((app) => app.id === item.name || app.name === item.name);
     const licenseText = item.license || catalogMatch?.license || 'Unknown';
+    const coreCompat = getCoreCompatibility(item);
 
     return {
       ...item,
@@ -427,8 +459,8 @@ const customAppItems = computed(() =>
       name: item.name,
       disabled: props.disabled,
       isActive,
-      compatibilityStatus: 'ok' as const,
-      supportText: '',
+      compatibilityStatus: coreCompat.compatible ? 'ok' as const : 'blocked' as const,
+      supportText: coreCompat.compatible ? '' : coreCompat.reason,
       ...getAppPresentationMeta(item.type),
       sourceText: licenseText,
       sourceTitle: licenseText,

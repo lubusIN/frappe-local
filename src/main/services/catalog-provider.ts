@@ -3,76 +3,123 @@ import fs from 'node:fs';
 import { getBinaryPath } from '@frappe-local/main/utils';
 import { fetchRemoteIconAsDataUrl } from '../../../scripts/utils/icon-fetcher.js';
 
-export const APP_CATALOG_SEED_VERSION = 14;
+export const APP_CATALOG_SEED_VERSION = 15;
 
-type BreweryAppItem = {
-  slug: string;
+/**
+ * Matches the Frappe Marketplace & Brewery `index/apps.json` entry schema.
+ */
+export type BreweryAppItem = {
+  name: string;
   title: string;
   description: string;
-  repository: string;
-  install_branches?: Record<string, string>;
-  media?: {
-    icon?: string;
-  };
+  repo: string;
+  logo_url?: string;
+  website?: string;
+  documentation?: string;
+  category?: string;
   categories?: string[];
+  stars?: number;
+  releases?: string;
+  license?: string;
+  demo?: string;
+  screenshots?: string[];
+  meta?: {
+    source?: 'manual' | 'extracted';
+    verified?: boolean;
+    status?: 'active' | 'deprecated' | 'archived' | 'unmaintained';
+    added_at?: string;
+    updated_at?: string;
+  };
   frappe_versions?: string[];
   min_frappe_version?: string;
-  license?: string;
-  meta?: {
-    verified?: boolean;
-  };
+  install_branches?: Record<string, string>;
+  frappe_core_by_branch?: Record<string, string>;
+  required_apps?: string[];
 };
 
 type BreweryResponse = {
   apps: BreweryAppItem[];
 };
 
+const toBenchVersion = (version: string): string => {
+  const trimmed = version.trim();
+  return trimmed === '14' || trimmed === '15' || trimmed === '16' ? `version-${trimmed}` : trimmed;
+};
+
+const mapCategory = (item: BreweryAppItem): string => {
+  const candidates = [item.category, ...(item.categories ?? [])].filter(
+    (value): value is string => Boolean(value && value.trim()),
+  );
+
+  for (const raw of candidates) {
+    const normalized = raw.trim().toLowerCase();
+    if (['core', 'business', 'productivity', 'learning', 'tools'].includes(normalized)) {
+      return normalized;
+    }
+    if (normalized === 'customer relations' || normalized === 'crm-support' || normalized === 'crm & support') {
+      return 'crm-support';
+    }
+    if (normalized === 'business & operations' || normalized === 'applications') {
+      return 'business';
+    }
+    if (normalized === 'utilities' || normalized === 'developer tools' || normalized === 'integrations' || normalized === 'extensions') {
+      return 'tools';
+    }
+  }
+
+  return 'other';
+};
+
+const isValidBreweryApp = (app: unknown): app is BreweryAppItem => {
+  if (!app || typeof app !== 'object') return false;
+  const candidate = app as Partial<BreweryAppItem>;
+  return Boolean(
+    typeof candidate.name === 'string' && candidate.name.trim() &&
+    typeof candidate.title === 'string' && candidate.title.trim() &&
+    typeof candidate.repo === 'string' && candidate.repo.trim()
+  );
+};
+
 export const normalizeCatalogProviderItem = (item: BreweryAppItem): AppCatalogItem => {
   const supportedBenchVersions = item.frappe_versions
-    ? item.frappe_versions.map((v) => {
-        const trimmed = v.trim();
-        return trimmed === '15' || trimmed === '16' || trimmed === '14' ? `version-${trimmed}` : trimmed;
-      })
+    ? item.frappe_versions.map(toBenchVersion)
     : undefined;
 
   const installBranches: Record<string, string> = {};
   if (item.install_branches) {
     for (const [key, value] of Object.entries(item.install_branches)) {
-      const trimmedKey = key.trim();
-      const benchVersion = trimmedKey === '15' || trimmedKey === '16' || trimmedKey === '14' ? `version-${trimmedKey}` : trimmedKey;
-      installBranches[benchVersion] = value.trim();
+      installBranches[toBenchVersion(key)] = value.trim();
     }
   }
 
-  let category = 'other';
-  if (item.categories && item.categories.length > 0 && item.categories[0]) {
-    const rawCategory = item.categories[0].toLowerCase();
-    if (['core', 'business', 'productivity', 'learning', 'tools'].includes(rawCategory)) {
-        category = rawCategory;
-    } else if (rawCategory === 'customer relations' || rawCategory === 'crm-support') {
-        category = 'crm-support';
-    } else if (rawCategory === 'utilities') {
-        category = 'tools';
-    } else {
-        category = 'other';
-    }
-  }
+  const requiredApps = item.required_apps
+    ? item.required_apps.map((dep) => dep.trim().toLowerCase()).filter(Boolean)
+    : undefined;
 
   return AppSchema.parse({
-    id: item.slug.trim().toLowerCase(),
+    id: item.name.trim().toLowerCase(),
     name: item.title.trim(),
     description: item.description?.trim() || 'No description available.',
-    source: item.repository.trim(),
+    source: item.repo.trim(),
     installBranches: Object.keys(installBranches).length > 0 ? installBranches : undefined,
+    requiredApps: requiredApps && requiredApps.length > 0 ? requiredApps : undefined,
     version: 'latest',
-    category: category,
+    category: mapCategory(item),
     categories: item.categories || [],
+    website: item.website?.trim() || undefined,
+    documentation: item.documentation?.trim() || undefined,
+    stars: typeof item.stars === 'number' ? item.stars : undefined,
+    releases: item.releases?.trim() || undefined,
     license: item.license?.trim() || undefined,
     verified: item.meta?.verified || false,
-    icon: item.media?.icon?.trim() || undefined,
+    icon: item.logo_url?.trim() || undefined,
     compatibility: {
       minimumFrappeVersion: item.min_frappe_version?.trim(),
-      supportedBenchVersions: supportedBenchVersions,
+      supportedBenchVersions,
+      frappeCoreByBranch:
+        item.frappe_core_by_branch && Object.keys(item.frappe_core_by_branch).length > 0
+          ? item.frappe_core_by_branch
+          : undefined,
     },
   });
 };
@@ -86,7 +133,9 @@ export const getDefaultAppCatalogSeed = (): AppCatalogItem[] => {
     }
     const appsJsonContent = fs.readFileSync(appsJsonPath, 'utf8');
     const breweryResponse: BreweryResponse = JSON.parse(appsJsonContent);
-    return breweryResponse.apps.map(normalizeCatalogProviderItem);
+    return (breweryResponse.apps || [])
+      .filter(isValidBreweryApp)
+      .map(normalizeCatalogProviderItem);
   } catch (error) {
     console.error('Failed to load apps.json catalog seed:', error);
     return [];
@@ -126,7 +175,7 @@ export const fetchBreweryCatalog = async (
       }
 
       const json = await res.json();
-      const rawApps: BreweryAppItem[] | null = Array.isArray(json)
+      const rawApps: unknown[] | null = Array.isArray(json)
         ? json
         : (json && typeof json === 'object' && Array.isArray((json as BreweryResponse).apps)
             ? (json as BreweryResponse).apps
@@ -138,7 +187,7 @@ export const fetchBreweryCatalog = async (
       }
 
       const validApps = rawApps
-        .filter((app) => app && typeof app === 'object' && app.slug && app.title && app.repository)
+        .filter(isValidBreweryApp)
         .map(normalizeCatalogProviderItem);
 
       if (validApps.length === 0) {
@@ -211,4 +260,3 @@ export const syncAppCatalogFromBrewery = async (
     error: primaryResult.error || 'Failed to fetch catalog',
   };
 };
-

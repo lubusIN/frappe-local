@@ -398,10 +398,10 @@ async function main() {
     const appsData = JSON.parse(fs.readFileSync(appsJsonTarget, 'utf8'));
     let imagesCached = 0;
     for (const app of appsData.apps) {
-      if (app.media && app.media.icon && app.media.icon.startsWith('http')) {
-        const dataUrl = await fetchRemoteIconAsDataUrl(app.media.icon, 10000);
+      if (app.logo_url && app.logo_url.startsWith('http')) {
+        const dataUrl = await fetchRemoteIconAsDataUrl(app.logo_url, 10000);
         if (dataUrl && typeof dataUrl === 'string') {
-          app.media.icon = dataUrl;
+          app.logo_url = dataUrl;
           imagesCached++;
         }
       }

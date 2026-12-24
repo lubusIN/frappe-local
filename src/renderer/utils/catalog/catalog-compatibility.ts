@@ -25,7 +25,11 @@ const normalizeFrappeVersion = (value: string): string => {
   return trimmed;
 };
 
-const normalizeSupportedVersion = (value: string): string => normalizeFrappeVersion(value);
+const normalizeSupportedMajor = (value: string): string => {
+  const normalized = normalizeFrappeVersion(value);
+  const [major = '0'] = normalized.split('.');
+  return `${Number(major) || 0}.0.0`;
+};
 
 const parseVersion = (value: string): [number, number, number] => {
   const normalized = normalizeFrappeVersion(value);
@@ -57,8 +61,8 @@ export const evaluateCatalogCompatibility = (
   context: CatalogCompatibilityContext
 ): CatalogCompatibilityResult => {
   if (context.frappeVersion && item.compatibility.supportedBenchVersions?.length) {
-    const normalizedContextVersion = normalizeSupportedVersion(context.frappeVersion);
-    const allowedVersions = new Set(item.compatibility.supportedBenchVersions.map(normalizeSupportedVersion));
+    const normalizedContextVersion = normalizeSupportedMajor(context.frappeVersion);
+    const allowedVersions = new Set(item.compatibility.supportedBenchVersions.map(normalizeSupportedMajor));
 
     if (!allowedVersions.has(normalizedContextVersion)) {
       return {

@@ -57,9 +57,28 @@ export const registerBenchesIpc = (
     return result.filePaths[0];
   });
 
+const readInstalledFrappeVersion = (benchPath: string, fallback: string): string => {
+  try {
+    const initPath = path.join(benchPath, 'apps', 'frappe', 'frappe', '__init__.py');
+    if (fs.existsSync(initPath)) {
+      const content = fs.readFileSync(initPath, 'utf8');
+      const match = content.match(/^[ \t]*__version__\s*=\s*["']([^"']+)["']/m);
+      if (match?.[1]) return match[1].trim();
+    }
+  } catch {
+    // Fall back to stored version
+  }
+  return fallback;
+};
+
   ipcMainLike.handle(ipcChannels.benchesList, async () => {
     const benches = await repositories.benches.findAll();
-    return [...benches].sort(byCreatedAtDesc).map(toBenchListItem);
+    return [...benches]
+      .sort(byCreatedAtDesc)
+      .map((bench) => toBenchListItem({
+        ...bench,
+        frappeVersion: readInstalledFrappeVersion(bench.path, bench.frappeVersion),
+      }));
   });
 
   ipcMainLike.handle(ipcChannels.benchesCreate, async (_event: unknown, input: unknown) => {

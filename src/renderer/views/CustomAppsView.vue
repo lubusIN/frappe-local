@@ -182,6 +182,7 @@ const {
   loading,
   error,
   refresh,
+  update: updateApp,
   remove: deleteApp,
   checkAppUsage,
   openInEditor,
@@ -193,6 +194,7 @@ onMounted(() => {
 
 const showAddModal = ref(false);
 const imageErrors = ref<Record<string, boolean>>({});
+const refreshingIds = ref<Record<string, boolean>>({});
 
 const appColumns = [
   { label: 'App', key: 'name', width: 'minmax(200px, 1fr)' },
@@ -209,6 +211,45 @@ const {
   cancel: cancelDelete,
 } = useConfirmAction();
 
+const onRefreshMetadata = async (app: CustomAppListItem) => {
+  if (refreshingIds.value[app.id]) return;
+  const appLabel = app.title || app.name;
+  refreshingIds.value[app.id] = true;
+
+  const task = (async () => {
+    const metadata = await window.frappeLocal?.extractCustomApp(app.type, app.source);
+    if (!metadata) {
+      throw new Error('Failed to extract app metadata');
+    }
+    await updateApp(app.id, {
+      name: metadata.name,
+      title: metadata.title,
+      description: metadata.description || '',
+      branch: metadata.branch,
+      license: metadata.license,
+      requiredApps: metadata.requiredApps,
+      installBranches: metadata.installBranches,
+      releases: metadata.releases,
+      compatibility: metadata.compatibility,
+      icon: metadata.icon,
+    });
+    delete imageErrors.value[app.id];
+  })();
+
+  try {
+    toastTask(task, {
+      loading: `Refreshing metadata for ${appLabel}...`,
+      success: `Refreshed metadata for ${appLabel}`,
+      error: `Failed to refresh metadata for ${appLabel}`,
+    });
+    await task;
+  } catch {
+    // handled by toast
+  } finally {
+    refreshingIds.value[app.id] = false;
+  }
+};
+
 const getAppActions = (app: CustomAppListItem) => {
   const actions: DropdownItem[] = [];
 
@@ -220,6 +261,13 @@ const getAppActions = (app: CustomAppListItem) => {
       onClick: () => openInEditor(app.name || app.title || app.id, false),
     });
   }
+
+  actions.push({
+    label: 'Refresh metadata',
+    icon: 'lucide-refresh-cw',
+    disabled: Boolean(refreshingIds.value[app.id]),
+    onClick: () => onRefreshMetadata(app),
+  });
 
   actions.push({
     label: 'Delete',

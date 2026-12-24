@@ -2,22 +2,36 @@ import { describe, expect, it, vi, afterEach } from 'vitest';
 import { fetchBreweryCatalog, normalizeCatalogProviderItem, syncAppCatalogFromBrewery } from '../../../src/main/services/catalog-provider';
 
 describe('catalog provider normalization', () => {
-  it('normalizes id casing and maps categories properly', () => {
+  it('normalizes marketplace/brewery schema fields and maps categories properly', () => {
     const normalized = normalizeCatalogProviderItem({
-      slug: ' ERPNext ',
+      name: ' ERPNext ',
       title: ' ERPNext ',
       description: ' ERP platform ',
-      repository: ' https://github.com/frappe/erpnext ',
+      repo: ' https://github.com/frappe/erpnext ',
+      logo_url: ' https://example.com/erpnext.svg ',
+      website: ' https://frappe.io/erpnext ',
+      documentation: ' https://docs.erpnext.com ',
+      stars: 42000,
+      releases: 'apps/erpnext.json',
+      category: 'Applications',
+      categories: ['Accounting & Finance', 'CRM & Support'],
       install_branches: {
-        ' 16 ': ' main ',
+        ' 16 ': ' version-16 ',
       },
-      categories: ['Business'],
+      required_apps: [' frappe '],
       frappe_versions: [' 16 ', ' develop '],
     });
 
     expect(normalized.id).toBe('erpnext');
     expect(normalized.name).toBe('ERPNext');
-    expect(normalized.installBranches?.['version-16']).toBe('main');
+    expect(normalized.source).toBe('https://github.com/frappe/erpnext');
+    expect(normalized.icon).toBe('https://example.com/erpnext.svg');
+    expect(normalized.website).toBe('https://frappe.io/erpnext');
+    expect(normalized.documentation).toBe('https://docs.erpnext.com');
+    expect(normalized.stars).toBe(42000);
+    expect(normalized.releases).toBe('apps/erpnext.json');
+    expect(normalized.installBranches?.['version-16']).toBe('version-16');
+    expect(normalized.requiredApps).toEqual(['frappe']);
     expect(normalized.compatibility.supportedBenchVersions).toEqual(['version-16', 'develop']);
     expect(normalized.category).toBe('business');
     expect(normalized.version).toBe('latest');
@@ -25,10 +39,10 @@ describe('catalog provider normalization', () => {
 
   it('handles empty properties gracefully', () => {
     const normalized = normalizeCatalogProviderItem({
-      slug: 'minimal',
+      name: 'minimal',
       title: 'Minimal App',
       description: '',
-      repository: 'https://github.com/frappe/minimal',
+      repo: 'https://github.com/frappe/minimal',
     });
 
     expect(normalized.id).toBe('minimal');
@@ -52,10 +66,10 @@ describe('fetchBreweryCatalog and syncAppCatalogFromBrewery', () => {
       json: async () => ({
         apps: [
           {
-            slug: 'custom-app',
+            name: 'custom_app',
             title: 'Custom App',
             description: 'Custom app description',
-            repository: 'https://github.com/custom/app',
+            repo: 'https://github.com/custom/app',
           },
         ],
       }),
@@ -64,7 +78,7 @@ describe('fetchBreweryCatalog and syncAppCatalogFromBrewery', () => {
     const result = await fetchBreweryCatalog('https://my-custom-brewery.local/');
     expect(result.success).toBe(true);
     expect(result.apps).toHaveLength(1);
-    expect(result.apps[0]?.id).toBe('custom-app');
+    expect(result.apps[0]?.id).toBe('custom_app');
     expect(global.fetch).toHaveBeenCalledWith('https://my-custom-brewery.local/index/apps.json', expect.any(Object));
   });
 
@@ -78,10 +92,10 @@ describe('fetchBreweryCatalog and syncAppCatalogFromBrewery', () => {
         json: async () => ({
           apps: [
             {
-              slug: 'fallback-app',
+              name: 'fallback_app',
               title: 'Fallback App',
               description: 'Fallback description',
-              repository: 'https://github.com/frappe/fallback',
+              repo: 'https://github.com/frappe/fallback',
             },
           ],
         }),
@@ -97,7 +111,7 @@ describe('fetchBreweryCatalog and syncAppCatalogFromBrewery', () => {
 
     const result = await syncAppCatalogFromBrewery('https://failing-url.local', mockRepo as unknown as Parameters<typeof syncAppCatalogFromBrewery>[1]);
     expect(result.success).toBe(true);
-    expect(result.apps[0]?.id).toBe('fallback-app');
+    expect(result.apps[0]?.id).toBe('fallback_app');
     expect(syncedApps).toHaveLength(1);
     expect(global.fetch).toHaveBeenCalledTimes(4);
   });

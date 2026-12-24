@@ -101,6 +101,15 @@ export type CustomAppListItem = {
   readonly updatedAt: string;
 };
 
+export type ExtractedCustomAppRelease = {
+  readonly version: string;
+  readonly branch: string;
+  readonly commit: string;
+  readonly frappe_core: string;
+  readonly dependencies?: Record<string, string>;
+  readonly channel: 'stable' | 'beta' | 'nightly';
+};
+
 export type ExtractedCustomAppMetadata = {
   readonly name: string;
   readonly title: string;
@@ -108,6 +117,14 @@ export type ExtractedCustomAppMetadata = {
   readonly icon?: string;
   readonly branch?: string;
   readonly license?: string;
+  readonly requiredApps?: string[];
+  readonly installBranches?: Record<string, string>;
+  readonly releases?: ExtractedCustomAppRelease[];
+  readonly compatibility?: {
+    readonly minimumFrappeVersion?: string;
+    readonly supportedBenchVersions?: string[];
+    readonly frappeCoreByBranch?: Record<string, string>;
+  };
 };
 
 export type AppUsageResult = {
