@@ -5,7 +5,7 @@ import tseslint from 'typescript-eslint';
 
 export default tseslint.config(
   {
-    ignores: ['node_modules/**', '.vite/**', 'out/**', 'docs/**'],
+    ignores: ['node_modules/**', '.vite/**', 'out/**', 'docs/**', 'bin/**'],
   },
   js.configs.recommended,
   ...tseslint.configs.recommended,
