@@ -13,6 +13,7 @@ const mainLogger = createMainLogger('ipc');
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { dialog, shell } from 'electron';
 import { CreateCustomAppInputSchema, UpdateCustomAppInputSchema } from '@frappe-local/shared/domain';
 
 export const registerAppsIpc = (
@@ -189,6 +190,42 @@ export const registerAppsIpc = (
 
   ipcMainLike.handle(ipcChannels.customAppsExtract, async (_event: unknown, type: unknown, source: unknown) => {
     return extractCustomApp(type as 'github' | 'local', source as string);
+  });
+
+  ipcMainLike.handle(ipcChannels.customAppsExport, async (_event: unknown, jsonContent: unknown) => {
+    if (typeof jsonContent !== 'string') {
+      throw new Error('Invalid export payload');
+    }
+
+    const result = await dialog.showSaveDialog({
+      title: 'Export My Apps',
+      defaultPath: 'frappe-local-my-apps.json',
+      filters: [{ name: 'JSON', extensions: ['json'] }],
+    });
+
+    if (result.canceled || !result.filePath) {
+      return { canceled: true };
+    }
+
+    fs.writeFileSync(result.filePath, jsonContent, 'utf8');
+    shell.showItemInFolder(result.filePath);
+    return { canceled: false, filePath: result.filePath };
+  });
+
+  ipcMainLike.handle(ipcChannels.customAppsOpenFolder, async (_event: unknown, id: unknown) => {
+    if (typeof id !== 'string') {
+      return false;
+    }
+
+    const customApp = await repositories.customApps.findById?.(id)
+      ?? (await repositories.customApps.findAll()).find((a) => a.id === id)
+      ?? null;
+
+    if (!customApp || customApp.type !== 'local' || !customApp.source) {
+      return false;
+    }
+
+    return operations.openPath(customApp.source);
   });
 
   ipcMainLike.handle(ipcChannels.appsCheckExistingFolder, async (_event: unknown, benchId: unknown, appId: unknown) => {

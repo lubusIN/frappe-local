@@ -25,6 +25,8 @@ export const ipcChannels = {
   customAppsUpdate: 'custom-apps:update',
   customAppsDelete: 'custom-apps:delete',
   customAppsExtract: 'custom-apps:extract',
+  customAppsExport: 'custom-apps:export',
+  customAppsOpenFolder: 'custom-apps:open-folder',
   appsCheckUsage: 'apps:check-usage',
   appsCheckExistingFolder: 'apps:check-existing-folder',
   benchesList: 'benches:list',
@@ -97,10 +99,19 @@ export type CustomAppListItem = {
   readonly type: 'github' | 'local';
   readonly source: string;
   readonly branch?: string;
+  readonly installBranches?: Record<string, string>;
+  readonly requiredApps?: string[];
+  readonly releases?: ExtractedCustomAppRelease[];
+  readonly compatibility?: {
+    readonly minimumFrappeVersion?: string;
+    readonly maximumFrappeVersion?: string;
+    readonly supportedBenchVersions?: string[];
+    readonly frappeCoreByBranch?: Record<string, string>;
+  };
   readonly icon?: string;
   readonly license?: string;
-  readonly createdAt: string;
-  readonly updatedAt: string;
+  readonly createdAt?: string;
+  readonly updatedAt?: string;
 };
 
 export type ExtractedCustomAppRelease = {
@@ -124,6 +135,7 @@ export type ExtractedCustomAppMetadata = {
   readonly releases?: ExtractedCustomAppRelease[];
   readonly compatibility?: {
     readonly minimumFrappeVersion?: string;
+    readonly maximumFrappeVersion?: string;
     readonly supportedBenchVersions?: string[];
     readonly frappeCoreByBranch?: Record<string, string>;
   };
@@ -269,6 +281,8 @@ export type RendererBridge = {
   readonly updateCustomApp: (id: string, input: UpdateCustomAppInput) => Promise<CustomAppListItem | null>;
   readonly deleteCustomApp: (id: string) => Promise<boolean>;
   readonly extractCustomApp: (type: 'github' | 'local', source: string) => Promise<ExtractedCustomAppMetadata>;
+  readonly exportCustomApps: (jsonContent: string) => Promise<{ canceled: boolean; filePath?: string }>;
+  readonly openCustomAppFolder: (id: string) => Promise<boolean>;
   readonly checkAppUsage: (identifiers: string[], benchId?: string) => Promise<AppUsageResult>;
   readonly checkExistingAppFolder: (benchId: string, appId: string) => Promise<string | null>;
   readonly listBenches: () => Promise<BenchListItem[]>;

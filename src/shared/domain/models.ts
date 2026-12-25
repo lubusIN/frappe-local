@@ -204,6 +204,10 @@ export type CustomAppRecord = {
   type: 'github' | 'local';
   source: string;
   branch?: string;
+  installBranches?: Record<string, string>;
+  requiredApps?: string[];
+  releases?: CustomAppItem['releases'];
+  compatibility?: CustomAppItem['compatibility'];
   icon?: string;
   license?: string;
   created_at: string;
@@ -253,6 +257,10 @@ export const mapCustomAppRecordToDomain = (record: CustomAppRecord): CustomAppIt
     type: record.type,
     source: record.source,
     branch: record.branch,
+    installBranches: record.installBranches,
+    requiredApps: record.requiredApps,
+    releases: record.releases,
+    compatibility: record.compatibility,
     icon: record.icon,
     license: record.license,
     timestamps: {
@@ -269,6 +277,10 @@ export const mapCustomAppDomainToRecord = (app: CustomAppItem): CustomAppRecord 
   type: app.type,
   source: app.source,
   branch: app.branch,
+  installBranches: app.installBranches,
+  requiredApps: app.requiredApps,
+  releases: app.releases,
+  compatibility: app.compatibility,
   icon: app.icon,
   license: app.license,
   created_at: normalizeTimestamp(app.timestamps.createdAt),
