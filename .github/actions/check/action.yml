@@ -1,0 +1,20 @@
+name: Check and Test
+description: Run lint, typecheck, and test suite for frappe-local
+
+runs:
+  using: composite
+  steps:
+    - name: Run Lint
+      shell: bash
+      working-directory: frappe-local
+      run: npm run lint
+
+    - name: Run Typecheck
+      shell: bash
+      working-directory: frappe-local
+      run: npm run typecheck
+
+    - name: Run Tests
+      shell: bash
+      working-directory: frappe-local
+      run: npm run test

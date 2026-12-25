@@ -61,35 +61,13 @@ jobs:
         with:
           path: frappe-local
 
-      # Temporary until @lubusin/frappe-extract is published to npm
-      - name: Checkout frappe-brewery
-        uses: actions/checkout@v6
-        with:
-          repository: lubusIN/frappe-brewery
-          path: frappe-brewery
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v6
-        with:
-          node-version: 22
-          cache: 'npm'
-          cache-dependency-path: frappe-local/package-lock.json
-
-      - name: Build @lubusin/frappe-extract
-        working-directory: frappe-brewery/packages/extract
-        run: |
-          npm install --no-audit --no-fund
-          npm run build
-
       - name: Verify runner architecture
         env:
           EXPECTED_ARCH: ${{ matrix.arch }}
         run: node -e "const expected = process.env.EXPECTED_ARCH; if (process.arch !== expected) throw new Error('Expected ' + expected + ', got ' + process.arch); console.log(process.platform + '-' + process.arch)"
 
-      - name: Install dependencies
-        env:
-          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
-        run: npm install --no-audit --no-fund
+      - name: Setup project
+        uses: ./frappe-local/.github/actions/setup
 
       - name: Install Linux packaging tools
         if: runner.os == 'Linux'
@@ -97,11 +75,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install --yes fakeroot rpm
 
-      - name: Run Typecheck
-        run: npm run typecheck
-
-      - name: Run Tests
-        run: npm run test
+      - name: Check and Test
+        uses: ./frappe-local/.github/actions/check
 
       - name: Inject Override Version
         if: inputs.override_version != ''

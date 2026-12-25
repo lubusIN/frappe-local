@@ -1,0 +1,26 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  check-and-test:
+    name: Check and Test
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout frappe-local
+        uses: actions/checkout@v6
+        with:
+          path: frappe-local
+
+      - name: Setup project
+        uses: ./frappe-local/.github/actions/setup
+
+      - name: Check and Test
+        uses: ./frappe-local/.github/actions/check
