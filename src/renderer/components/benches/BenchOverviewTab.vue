@@ -1,8 +1,8 @@
 <template>
   <ScrollArea class="h-full">
-    <div class="space-y-8 px-6 py-5 w-full max-w-3xl">
+    <div class="space-y-8 px-6 py-5 w-full">
       <!-- Manage Section -->
-      <div class="flex flex-col gap-3">
+      <div class="flex flex-col gap-3 max-w-3xl">
         <h3 class="text-base-semibold text-ink-gray-9">
           Manage
         </h3>
@@ -57,7 +57,7 @@
       </div>
 
       <!-- Open in Section -->
-      <div class="flex flex-col gap-3">
+      <div class="flex flex-col gap-3 max-w-3xl">
         <h3 class="text-base-semibold text-ink-gray-9">
           Open in
         </h3>

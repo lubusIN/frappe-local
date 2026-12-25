@@ -2,11 +2,12 @@ import { resolveUserPath, getCurrentSettings, byCreatedAtDesc, toLifecycleLogs }
 
 import type { IpcMainLike, AppRepositories, IpcOperations } from '../ipc';
 
-import type { BenchCreateInput, BenchListItem, BenchUpdateInput } from '@frappe-local/shared/core';
-import { getRuntimeEnv, orchestrateBenchAppChanges, orchestrateBenchBuild, orchestrateBenchCleaning, orchestrateBenchCreation, orchestrateBenchDeletion, orchestrateBenchStart, orchestrateBenchStop } from '@frappe-local/main/services';
+import type { BenchCreateInput, BenchListItem, BenchUpdateInput, InstalledAppMeta } from '@frappe-local/shared/core';
+import { readBenchInstalledAppsMeta } from '@frappe-local/main/services/installed-app-reader';
+import { getRuntimeEnv, orchestrateBenchAppChanges, orchestrateBenchBuild, orchestrateBenchCleaning, orchestrateBenchCreation, orchestrateBenchDeletion, orchestrateBenchStart, orchestrateBenchStop, orchestrateBenchUpdate } from '@frappe-local/main/services';
 
 import { filterNonCoreApps, ipcChannels } from '@frappe-local/shared/core';
-import { DEFAULT_HTTP_PORT, findNextAvailableTcpPort } from '@frappe-local/main/utils';
+import { DEFAULT_HTTP_PORT, findNextAvailableTcpPort, getBinaryPath } from '@frappe-local/main/utils';
 
 import { createMainLogger } from '@frappe-local/main/logger';
 
@@ -27,7 +28,24 @@ const deriveUsedBenchPorts = (benches: Bench[]): Set<number> => {
   );
 };
 
-const toBenchListItem = (bench: Bench): BenchListItem => ({
+const readFrappeLatestByBranch = (): Record<string, { version: string; commit: string }> | undefined => {
+  try {
+    const filePath = getBinaryPath('frappe-releases.json');
+    if (!fs.existsSync(filePath)) return undefined;
+    const data = JSON.parse(fs.readFileSync(filePath, 'utf8')) as {
+      latest_by_branch?: Record<string, { version: string; commit: string }>;
+    };
+    return data.latest_by_branch;
+  } catch {
+    return undefined;
+  }
+};
+
+const toBenchListItem = (
+  bench: Bench,
+  installedAppMeta?: Record<string, InstalledAppMeta>,
+  frappeLatestByBranch?: Record<string, { version: string; commit: string }>,
+): BenchListItem => ({
   id: bench.id,
   name: bench.name,
   path: bench.path,
@@ -36,6 +54,8 @@ const toBenchListItem = (bench: Bench): BenchListItem => ({
   status: bench.status,
   appCount: filterNonCoreApps(bench.apps).length,
   apps: bench.apps,
+  installedAppMeta,
+  frappeLatestByBranch,
   createdAt: bench.timestamps.createdAt,
   updatedAt: bench.timestamps.updatedAt,
 });
@@ -57,28 +77,22 @@ export const registerBenchesIpc = (
     return result.filePaths[0];
   });
 
-const readInstalledFrappeVersion = (benchPath: string, fallback: string): string => {
-  try {
-    const initPath = path.join(benchPath, 'apps', 'frappe', 'frappe', '__init__.py');
-    if (fs.existsSync(initPath)) {
-      const content = fs.readFileSync(initPath, 'utf8');
-      const match = content.match(/^[ \t]*__version__\s*=\s*["']([^"']+)["']/m);
-      if (match?.[1]) return match[1].trim();
-    }
-  } catch {
-    // Fall back to stored version
-  }
-  return fallback;
-};
-
   ipcMainLike.handle(ipcChannels.benchesList, async () => {
     const benches = await repositories.benches.findAll();
+    const frappeLatestByBranch = readFrappeLatestByBranch();
     return [...benches]
       .sort(byCreatedAtDesc)
-      .map((bench) => toBenchListItem({
-        ...bench,
-        frappeVersion: readInstalledFrappeVersion(bench.path, bench.frappeVersion),
-      }));
+      .map((bench) => {
+        const installedAppMeta = readBenchInstalledAppsMeta(bench.path);
+        const frappeVersion = installedAppMeta.frappe?.version ?? bench.frappeVersion;
+        const diskApps = Object.keys(installedAppMeta);
+        const mergedApps = Array.from(new Set([...(bench.apps ?? []), ...diskApps]));
+        return toBenchListItem(
+          { ...bench, frappeVersion, apps: mergedApps },
+          installedAppMeta,
+          frappeLatestByBranch,
+        );
+      });
   });
 
   ipcMainLike.handle(ipcChannels.benchesCreate, async (_event: unknown, input: unknown) => {
@@ -207,8 +221,18 @@ const readInstalledFrappeVersion = (benchPath: string, fallback: string): string
 
     if (appsChanged && existing.status === 'running' && !targetStatus) {
       const requestedApps = (input as BenchUpdateInput).apps;
+      const overwriteApps = (input as BenchUpdateInput).overwriteApps;
       const settings = await getCurrentSettings(repositories.settings);
-      orchestrateBenchAppChanges(updated, repositories.benches, repositories.appCatalog, repositories.customApps, settings?.shareSshKeys ?? false, existing.apps, requestedApps ?? []);
+      orchestrateBenchAppChanges(
+        updated,
+        repositories.benches,
+        repositories.appCatalog,
+        repositories.customApps,
+        settings?.shareSshKeys ?? false,
+        existing.apps,
+        requestedApps ?? [],
+        overwriteApps,
+      );
     }
 
     return toBenchListItem(updated);
@@ -347,6 +371,31 @@ const readInstalledFrappeVersion = (benchPath: string, fallback: string): string
       mainLogger.error(`Failed to open Dev Container for bench ${bench.name}:`, error);
       return false;
     }
+  });
+
+  ipcMainLike.handle(ipcChannels.benchesUpdateApps, async (_event: unknown, id: unknown, apps?: unknown) => {
+    if (typeof id !== 'string') {
+      return false;
+    }
+
+    const bench = await repositories.benches.findById(id);
+    if (!bench) {
+      return false;
+    }
+
+    const targetApps = Array.isArray(apps)
+      ? apps.filter((item): item is string => typeof item === 'string' && Boolean(item.trim()))
+      : undefined;
+
+    orchestrateBenchUpdate(
+      bench,
+      repositories.benches,
+      repositories.sites,
+      repositories.appCatalog,
+      repositories.customApps,
+      targetApps,
+    );
+    return true;
   });
 
   ipcMainLike.handle(ipcChannels.benchesBuild, async (_event: unknown, id: unknown) => {

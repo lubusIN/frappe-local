@@ -3,11 +3,11 @@ import fs from 'node:fs';
 import { errorMessage, filterNonCoreApps, humanizeCreateFailure, isLikelyOutOfMemory } from '@frappe-local/shared/core';
 import { execPromise, getBinaryPath } from '@frappe-local/main/utils';
 
-import type { AppCatalogItem, Bench, CustomAppItem, Site } from '@frappe-local/shared/domain';
+import type { AppCatalogItem, Bench, CreateCustomAppInput, CustomAppItem, Site } from '@frappe-local/shared/domain';
 import type { SiteCreateInput } from '@frappe-local/shared/core';
 import { canAttachSiteToBench } from '@frappe-local/shared/domain';
 import { ensureBenchSocketioPort, getRuntimeEnv, getTaskRunner, restartBenchProcesses, type TaskExecutionContext } from '@frappe-local/main/services';
-import { fetchBenchApps } from '../bench-orchestration';
+import { autoAddMissingRequiredApp, fetchBenchApps, resolveAppPlan, resolveBenchBranch } from '../bench-orchestration';
 
 import { DATABASE_CREDENTIALS, IDLE_TIMEOUT_MS, MAX_WALL_CLOCK_MS, QUICK_IDLE_TIMEOUT_MS, QUICK_MAX_TIMEOUT_MS, TASK_CANCELLABLE_AFTER_MS, MIGRATE_TASK_CANCELLABLE_AFTER_MS } from '@frappe-local/main/constants';
 import { composeBenchArgs, composeBenchSiteArgs, composeExecArgs, getComposeProjectName } from '@frappe-local/main/utils/podman';
@@ -474,6 +474,7 @@ export const orchestrateSiteAppsUpdate = (
     };
     customApps?: {
       findAll?: () => Promise<CustomAppItem[]>;
+      create?: (input: CreateCustomAppInput) => Promise<CustomAppItem>;
     };
   },
   site: Site,
@@ -617,11 +618,31 @@ export const orchestrateSiteAppsUpdate = (
 
         if (installDelta.length > 0) {
           const currentBench = bench;
-          const missingBenchApps = installDelta.filter((app) => {
-            const customApp = customAppsList.find((c) => c.id === app || c.name === app);
-            const appSlug = customApp ? customApp.name : app;
-            return !currentBench.apps.includes(appSlug) && !currentBench.apps.includes(app);
+          // Deterministic pre-flight plan built against actual `apps/` on disk
+          // (never trusting cached DB `bench.apps` alone).
+          const plan = await resolveAppPlan({
+            requestedApps: installDelta,
+            benchPath: currentBench.path,
+            benchFrappeVersion: currentBench.frappeVersion,
+            installedApps: currentBench.apps ?? [],
+            appCatalogRepo: dependencies.appCatalog,
+            customAppsList,
+            onMissingRequiredApp: (dep, requiredBy) =>
+              autoAddMissingRequiredApp({
+                dep,
+                requiredBy,
+                benchBranch: resolveBenchBranch(currentBench.frappeVersion),
+                customAppsRepo: dependencies.customApps,
+                customAppsList,
+                onLog: (level, message) => context.log(level, message, 'apps'),
+              }),
           });
+
+          if (plan.blockingErrors.length > 0) {
+            throw new Error(plan.blockingErrors.join('\n'));
+          }
+
+          const missingBenchApps = plan.missingOnBench;
 
           if (missingBenchApps.length > 0) {
             const fetchedApps = await fetchBenchApps(context, {
@@ -661,7 +682,7 @@ export const orchestrateSiteAppsUpdate = (
 
             const args = composeBenchSiteArgs(projectName, site.name, ['install-app', appSlug]);
 
-            const { code, stderr } = await execPromise(
+            const { code, stdout, stderr } = await execPromise(
               runtimeCmd,
               args,
               bench.path,
@@ -671,7 +692,8 @@ export const orchestrateSiteAppsUpdate = (
             );
 
             if (code !== 0) {
-              throw new Error(`Failed to install app ${app} on ${site.name}: ${stderr}`);
+              const detail = (stderr || stdout || '').trim();
+              throw new Error(`Failed to install app ${app} on ${site.name}${detail ? `: ${detail}` : ''}`);
             }
           }
 
@@ -733,7 +755,30 @@ export const orchestrateSiteAppsUpdate = (
           await restartBenchProcesses(siteEnv, context);
         }
 
-        const updatedSite = await dependencies.sites.update(site.id, { apps: [...targetApps], status: 'ready' });
+        let syncedApps: string[] = [...targetApps];
+        try {
+          const listRes = await execPromise(
+            runtimeCmd,
+            composeBenchSiteArgs(projectName, site.name, ['list-apps']),
+            bench.path,
+            undefined,
+            runtimeEnv,
+            { idleTimeout: QUICK_IDLE_TIMEOUT_MS, maxTimeout: QUICK_MAX_TIMEOUT_MS }
+          );
+          if (listRes.code === 0 && listRes.stdout.trim()) {
+            const parsed = listRes.stdout
+              .split(/\r?\n/)
+              .map((line) => line.trim().split(/\s+/)[0] ?? '')
+              .filter((token) => /^[a-z][a-z0-9_]*$/i.test(token));
+            if (parsed.length > 0) {
+              syncedApps = Array.from(new Set(parsed));
+            }
+          }
+        } catch (err) {
+          context.log('warning', `Could not sync site apps via list-apps: ${errorMessage(err)}`, 'apps');
+        }
+
+        const updatedSite = await dependencies.sites.update(site.id, { apps: syncedApps, status: 'ready' });
         
         if (options?.onCompleted && updatedSite) {
           try {

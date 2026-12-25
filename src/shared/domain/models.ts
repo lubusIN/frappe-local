@@ -50,6 +50,11 @@ export const AppCategorySchema = z.enum([
   'other',
 ]);
 
+export const LatestReleaseRefSchema = z.object({
+  version: nonEmptyString,
+  commit: nonEmptyString,
+});
+
 export const AppSchema = z.object({
   id: nonEmptyString,
   name: nonEmptyString,
@@ -57,6 +62,7 @@ export const AppSchema = z.object({
   source: nonEmptyString,
   installBranch: nonEmptyString.optional(),
   installBranches: z.record(nonEmptyString).optional(),
+  latestByBranch: z.record(LatestReleaseRefSchema).optional(),
   requiredApps: z.array(nonEmptyString).optional(),
   version: nonEmptyString,
   category: AppCategorySchema.default('other'),

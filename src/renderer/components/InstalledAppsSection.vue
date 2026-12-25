@@ -22,7 +22,7 @@
 
     <div
       v-else
-      class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3"
+      class="grid grid-cols-[repeat(auto-fill,minmax(220px,1fr))] gap-3"
     >
       <div
         v-for="appId in displayAppIds"
@@ -46,14 +46,32 @@
           <div class="truncate text-sm font-medium text-ink-gray-9">
             {{ getAppTitle(appId) }}
           </div>
-          <Badge
-            v-if="getAppInfo(appId).type"
-            variant="subtle"
-            :theme="getAppInfo(appId).sourceBadgeTheme"
-            class="mt-1 w-max"
+          <div
+            v-if="getInstalledMeta(appId)?.version || getUpdateInfo(appId)?.hasUpdate"
+            class="mt-1 flex items-center gap-1.5 flex-wrap"
           >
-            {{ getAppInfo(appId).sourceBadgeLabel }}
-          </Badge>
+            <Tooltip
+              v-if="getInstalledMeta(appId)?.version"
+              :text="formatMetaTooltip(appId)"
+              :disabled="!formatMetaTooltip(appId)"
+            >
+              <span class="font-mono text-[11px] text-ink-gray-5">
+                v{{ getInstalledMeta(appId)?.version }}
+              </span>
+            </Tooltip>
+            <Tooltip
+              v-if="getUpdateInfo(appId)?.hasUpdate"
+              :text="formatUpdateTooltip(appId)"
+            >
+              <Badge
+                variant="subtle"
+                :theme="getUpdateInfo(appId)?.blocked ? 'amber' : 'blue'"
+                class="w-max"
+              >
+                Update
+              </Badge>
+            </Tooltip>
+          </div>
         </div>
 
         <Dropdown
@@ -71,12 +89,18 @@
 </template>
 
 <script setup lang="ts">
-import { Badge, Button, Dropdown, toast } from 'frappe-ui';
+import { Badge, Button, Dropdown, Tooltip, toast } from 'frappe-ui';
 import type { DropdownItem } from 'frappe-ui';
 import { ref, computed } from 'vue';
 import { useAppCatalog, useBenches } from '@frappe-local/renderer/composables/data';
-import { useEditorStatus } from '@frappe-local/renderer/composables/system';
+import {
+  getBenchAppUpdateInfo,
+  resolveInstalledAppMeta,
+  type AppUpdateSourceInfo,
+} from '@frappe-local/renderer/utils/catalog/app-updates';
+import { useEditorStatus, useIpc, useProgressCenter, useResourceTaskState, runAndWaitForTask } from '@frappe-local/renderer/composables/system';
 import { useAppHealth } from '@frappe-local/renderer/composables/system/useAppHealth';
+import { toastTask } from '@frappe-local/renderer/composables/ui/toastTask';
 
 const props = defineProps<{
   appIds: string[];
@@ -110,14 +134,89 @@ const emit = defineEmits<{
 
 const { getAppInfo, getAppTitle } = useAppCatalog();
 const { isEditorInstalled } = useEditorStatus();
-const { openAppInEditor, error: openError } = useBenches();
+const { benches, openAppInEditor, refresh, error: openError } = useBenches();
+const { tasks, activeLogTaskId: selectedTaskId } = useProgressCenter();
+const { getLatestRelevantTaskId } = useResourceTaskState('bench', computed(() => tasks.value || []));
+
+const getInstalledMeta = (appId: string) => {
+  const bench = benches.value.find((b) => b.id === props.benchId);
+  return resolveInstalledAppMeta(bench?.installedAppMeta, appId, getAppInfo(appId) as AppUpdateSourceInfo);
+};
+
+const formatMetaTooltip = (appId: string) => {
+  const meta = getInstalledMeta(appId);
+  if (!meta) return '';
+  const parts: string[] = [];
+  if (meta.branch) parts.push(`branch: ${meta.branch}`);
+  if (meta.commit) parts.push(`commit: ${meta.commit.slice(0, 7)}`);
+  return parts.join(' • ');
+};
+
+const getUpdateInfo = (appId: string) => {
+  const bench = benches.value.find((b) => b.id === props.benchId);
+  if (!bench) return undefined;
+  return getBenchAppUpdateInfo(bench, appId, getAppInfo(appId) as AppUpdateSourceInfo);
+};
+
+const formatUpdateTooltip = (appId: string) => {
+  const update = getUpdateInfo(appId);
+  if (!update?.hasUpdate) return '';
+  const range = update.currentVersion && update.latestVersion
+    ? `${update.currentVersion} → ${update.latestVersion}`
+    : `Update to ${update.latestVersion ?? 'latest'}`;
+  if (update.blocked && update.blockReason) {
+    return `${range} (${update.blockReason})`;
+  }
+  return range;
+};
 const { health } = useAppHealth();
+const ipc = useIpc();
 const isWindows = computed(() => health.value?.platform === 'win32');
 
 const imageErrors = ref<Record<string, boolean>>({});
 
+const onUpdateApp = async (appId: string) => {
+  const title = getAppTitle(appId);
+  const promise = runAndWaitForTask(
+    () => ipc.updateBenchApps(props.benchId, [appId]),
+    'bench',
+    props.benchId,
+    /^Update /i,
+  ).then(async (res) => {
+    await refresh(true);
+    return res;
+  });
+
+  toastTask(promise, {
+    loading: `Updating ${title}...`,
+    success: `Updated ${title}.`,
+    error: `Failed to update ${title}.`,
+    action: {
+      label: 'View logs',
+      onClick: (e?: Event) => {
+        e?.preventDefault();
+        selectedTaskId.value = getLatestRelevantTaskId(props.benchId);
+      },
+    },
+  });
+};
+
 const getAppOpenOptions = (appId: string) => {
-  const editorOptions: DropdownItem[] = [];
+  const editorOptions: Exclude<DropdownItem, { group: string }>[] = [];
+
+  if (props.context === 'bench') {
+    const updateInfo = getUpdateInfo(appId);
+    if (updateInfo?.hasUpdate) {
+      editorOptions.push({
+        label: updateInfo.blocked && updateInfo.blockReason
+          ? `Update (${updateInfo.blockReason})`
+          : 'Update',
+        icon: 'lucide-arrow-up-circle',
+        disabled: Boolean(updateInfo.blocked),
+        onClick: () => void onUpdateApp(appId),
+      });
+    }
+  }
 
   if (!isWindows.value) {
     editorOptions.push({

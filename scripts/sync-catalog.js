@@ -2,6 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { fetchRemoteIconAsDataUrl } from './utils/icon-fetcher.js';
+import { cacheFrappeLogo } from './utils/frappe-logo.js';
+import { cacheFrappeReleases } from './utils/frappe-releases.js';
 
 const DEFAULT_URL = 'https://frappe-brewery.lubus.in/index/apps.json';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -42,6 +44,9 @@ async function main() {
   fs.mkdirSync(path.dirname(TARGET), { recursive: true });
   fs.writeFileSync(TARGET, `${JSON.stringify(appsData, null, 2)}\n`, 'utf8');
   console.log(`Updated bin/apps.json (${appsData.apps.length} apps, ${imagesCached} icons cached).`);
+
+  await cacheFrappeLogo(ROOT);
+  await cacheFrappeReleases(ROOT);
 }
 
 main().catch((err) => {

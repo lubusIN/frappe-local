@@ -14,7 +14,7 @@ beforeEach(() => {
   mockFetch.mockResolvedValue(
     new Response(
       JSON.stringify({
-        apps: [{ slug: 'frappe', title: 'Frappe', repository: 'https://github.com/frappe/frappe' }],
+        apps: [{ name: 'frappe', title: 'Frappe', repo: 'https://github.com/frappe/frappe' }],
       }),
       { status: 200 }
     )
@@ -207,9 +207,9 @@ describe('settings IPC handlers', () => {
         JSON.stringify({
           apps: [
             {
-              slug: 'app-1',
+              name: 'app_1',
               title: 'App 1',
-              repository: 'https://github.com/test/app-1',
+              repo: 'https://github.com/test/app-1',
             },
           ],
         }),

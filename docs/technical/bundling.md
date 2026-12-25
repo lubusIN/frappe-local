@@ -48,6 +48,8 @@ Development loads the renderer from Vite; packaged builds load generated assets.
 | Caddy | Serve local site addresses and terminate TLS |
 | Embedded Git from `dugite` | Host-side Git operations without requiring host Git |
 | `apps.json` and catalog processing output | Seed app discovery |
+| `frappe-releases.json` | Frappe Core latest release refs per branch (generated via `git ls-remote`) |
+| `src/renderer/public/frappe-logo.png` | Cached official Frappe Core icon |
 | Windows Linux-side CLI/Compose and shell wrappers | Connect WSL/container tooling to the managed environment |
 
 On macOS the script extracts the Podman package, copies the executable/helpers, and writes a wrapper. On Windows it includes additional Linux-side binaries and WSL shell integration. Versions and download URLs are maintained in the script.

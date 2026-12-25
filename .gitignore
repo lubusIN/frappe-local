@@ -3,6 +3,7 @@ node_modules/
 out/
 release-artifacts/
 bin/
+src/renderer/public/frappe-logo.png
 .DS_Store
 scratch
 vite.config.*.mjs

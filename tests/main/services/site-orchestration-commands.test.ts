@@ -229,7 +229,8 @@ describe('site orchestration command execution', () => {
 
     expect(queuedRun).not.toBeNull();
     await queuedRun?.(context);
-    expect(execPromiseMock).toHaveBeenCalledTimes(5);
+    expect(execPromiseMock).toHaveBeenCalledTimes(6);
+    expect(execPromiseMock.mock.calls.some((call) => Array.isArray(call[1]) && call[1].includes('list-apps'))).toBe(true);
 
     const [installCommand, installArgs, installCwd, , installEnv, installTimeout] = execPromiseMock.mock.calls[0] as [
       string,
@@ -394,8 +395,6 @@ describe('site orchestration command execution', () => {
       'frappe',
       'bench',
       'get-app',
-      '--resolve-deps',
-      '--overwrite',
       '--branch',
       'version-15',
       'erpnext',

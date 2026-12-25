@@ -184,7 +184,8 @@ describe('benches IPC handlers', () => {
       expect.any(Object),
       false,
       ['frappe'],
-      ['frappe', 'payments']
+      ['frappe', 'payments'],
+      undefined
     );
   });
 
@@ -217,6 +218,8 @@ describe('benches IPC handlers', () => {
         status: 'running',
         appCount: 0,
         apps: ['frappe'],
+        installedAppMeta: {},
+        frappeLatestByBranch: undefined,
         httpPort: 8080,
         createdAt: new Date('2026-01-01T00:00:00.000Z').toISOString(),
         updatedAt: new Date('2026-01-02T00:00:00.000Z').toISOString(),

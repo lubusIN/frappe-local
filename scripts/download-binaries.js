@@ -6,6 +6,8 @@ import { execSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import { fetchRemoteIconAsDataUrl } from './utils/icon-fetcher.js';
+import { cacheFrappeLogo } from './utils/frappe-logo.js';
+import { cacheFrappeReleases } from './utils/frappe-releases.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -411,6 +413,9 @@ async function main() {
       fs.writeFileSync(appsJsonTarget, JSON.stringify(appsData, null, 2));
       console.log(`Successfully cached ${imagesCached} app icons!`);
     }
+
+    await cacheFrappeLogo(path.dirname(BIN_DIR));
+    await cacheFrappeReleases(path.dirname(BIN_DIR));
 
     bundleEmbeddedGit();
   } catch (error) {

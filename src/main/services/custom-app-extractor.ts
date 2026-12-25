@@ -11,6 +11,7 @@ import {
   type AppRelease,
   type GitRunner,
 } from '@lubusin/frappe-extract';
+import { toBenchVersion } from '@frappe-local/shared/core';
 import { createMainLogger } from '@frappe-local/main/logger';
 
 const logger = createMainLogger('custom-app-extractor');
@@ -32,11 +33,6 @@ export type ExtractedAppMetadata = {
   };
 };
 
-const toBenchVersion = (version: string): string => {
-  const trimmed = version.trim();
-  return trimmed === '14' || trimmed === '15' || trimmed === '16' ? `version-${trimmed}` : trimmed;
-};
-
 function getBundledGitDirectory(): string | undefined {
   const devPath = path.join(app.getAppPath(), 'bin', 'git');
   const prodPath = process.resourcesPath ? path.join(process.resourcesPath, 'bin', 'git') : devPath;
@@ -46,7 +42,7 @@ function getBundledGitDirectory(): string | undefined {
 
 const GIT_COMMAND_TIMEOUT_MS = 60_000;
 
-const bundledGitRunner: GitRunner = async (args, cwd) => {
+export const bundledGitRunner: GitRunner = async (args, cwd) => {
   const bundledGitDirectory = getBundledGitDirectory();
   const env: Record<string, string> = {
     GIT_TERMINAL_PROMPT: '0',

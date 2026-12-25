@@ -54,6 +54,11 @@ const satisfiesClause = (version: ParsedSemver, rawClause: string): boolean => {
   }
 };
 
+export const toBenchVersion = (version: string): string => {
+  const trimmed = version.trim();
+  return trimmed === '14' || trimmed === '15' || trimmed === '16' ? `version-${trimmed}` : trimmed;
+};
+
 /**
  * Returns whether a concrete Frappe version (e.g. "16.64.0") satisfies a
  * PEP 440 / semver range constraint (e.g. ">=16.68.0,<17.0.0").
@@ -117,5 +122,76 @@ export const checkAppFrappeCompatibility = (params: {
     branch: targetBranch,
     benchVersion: benchFrappeVersion,
     reason: `Requires Frappe ${constraint}`,
+  };
+};
+
+export type AppUpdateInfo = {
+  hasUpdate: boolean;
+  currentVersion?: string;
+  latestVersion?: string;
+  latestCommit?: string;
+  branch?: string;
+  blocked: boolean;
+  blockReason?: string;
+};
+
+/**
+ * Determine whether an installed app has a newer release available on its branch,
+ * and whether updating to it is blocked by the bench's current Frappe version.
+ */
+export const getAppUpdateInfo = (params: {
+  installed?: { version?: string; branch?: string; commit?: string };
+  latestByBranch?: Record<string, { version: string; commit: string }>;
+  benchFrappeVersion?: string;
+  frappeCoreByBranch?: Record<string, string>;
+}): AppUpdateInfo => {
+  const { installed, latestByBranch, benchFrappeVersion, frappeCoreByBranch } = params;
+  const branch = installed?.branch;
+  if (!branch || !latestByBranch) {
+    return { hasUpdate: false, currentVersion: installed?.version, branch, blocked: false };
+  }
+
+  const latest = latestByBranch[branch];
+  if (!latest) {
+    return { hasUpdate: false, currentVersion: installed?.version, branch, blocked: false };
+  }
+
+  const cur = installed.version ? parseSemver(installed.version) : null;
+  const lat = parseSemver(latest.version);
+  const semverDiff = cur && lat ? compareSemver(lat, cur) : null;
+  const commitDiffers = Boolean(
+    installed.commit &&
+    latest.commit &&
+    installed.commit.toLowerCase() !== latest.commit.toLowerCase(),
+  );
+  const hasUpdate = semverDiff !== null
+    ? semverDiff > 0 || (semverDiff === 0 && commitDiffers)
+    : commitDiffers;
+
+  if (!hasUpdate) {
+    return {
+      hasUpdate: false,
+      currentVersion: installed.version,
+      latestVersion: latest.version,
+      latestCommit: latest.commit,
+      branch,
+      blocked: false,
+    };
+  }
+
+  const compat = checkAppFrappeCompatibility({
+    benchFrappeVersion,
+    targetBranch: branch,
+    frappeCoreByBranch,
+  });
+
+  return {
+    hasUpdate: true,
+    currentVersion: installed.version,
+    latestVersion: latest.version,
+    latestCommit: latest.commit,
+    branch,
+    blocked: !compat.compatible,
+    blockReason: compat.reason,
   };
 };

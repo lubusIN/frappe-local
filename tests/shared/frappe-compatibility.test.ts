@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   checkAppFrappeCompatibility,
+  getAppUpdateInfo,
   satisfiesFrappeCoreConstraint,
 } from '../../src/shared/core/frappe-compatibility';
 
@@ -43,5 +44,43 @@ describe('checkAppFrappeCompatibility', () => {
 
     expect(result.compatible).toBe(true);
     expect(result.reason).toBeUndefined();
+  });
+});
+
+describe('getAppUpdateInfo', () => {
+  it('detects newer semver version and flags compatibility block', () => {
+    const info = getAppUpdateInfo({
+      installed: { version: '16.2.0', branch: 'version-16', commit: 'aaa' },
+      latestByBranch: { 'version-16': { version: '16.4.0', commit: 'bbb' } },
+      benchFrappeVersion: '16.64.0',
+      frappeCoreByBranch: { 'version-16': '>=16.68.0,<17.0.0' },
+    });
+
+    expect(info.hasUpdate).toBe(true);
+    expect(info.latestVersion).toBe('16.4.0');
+    expect(info.blocked).toBe(true);
+    expect(info.blockReason).toBe('Requires Frappe >=16.68.0,<17.0.0');
+  });
+
+  it('reports no update when version and commit match', () => {
+    const info = getAppUpdateInfo({
+      installed: { version: '16.4.0', branch: 'version-16', commit: 'bbb' },
+      latestByBranch: { 'version-16': { version: '16.4.0', commit: 'bbb' } },
+      benchFrappeVersion: '16.70.0',
+    });
+
+    expect(info.hasUpdate).toBe(false);
+    expect(info.blocked).toBe(false);
+  });
+
+  it('detects update when version matches but commit changed', () => {
+    const info = getAppUpdateInfo({
+      installed: { version: '16.4.0', branch: 'version-16', commit: 'aaa' },
+      latestByBranch: { 'version-16': { version: '16.4.0', commit: 'bbb' } },
+      benchFrappeVersion: '16.70.0',
+    });
+
+    expect(info.hasUpdate).toBe(true);
+    expect(info.blocked).toBe(false);
   });
 });

@@ -34,6 +34,7 @@ The install lifecycle runs `scripts/download-binaries.js`, which populates `bin/
 | `npm test` | Run the Vitest suite |
 | `npm run build` | Type-check and build the application |
 | `npm run release` | Build and package with electron-builder; does not publish |
+| `npm run sync:catalog` | Refresh `bin/apps.json`, `bin/frappe-releases.json`, and `src/renderer/public/frappe-logo.png` |
 | `npm run docs:dev` | Serve the docs with live updates |
 | `npm run docs:build` | Generate production docs and check internal links |
 | `npm run docs:preview` | Preview built docs |

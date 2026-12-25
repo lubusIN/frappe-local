@@ -13,7 +13,9 @@ export {
   restartBenchProcesses
 } from './utils';
 
-export { fetchBenchApps, orchestrateBenchAppChanges } from './apps';
+export { autoAddMissingRequiredApp, fetchBenchApps, findExistingAppFolder, orchestrateBenchAppChanges, readDiskRequiredApps, resolveRequiredAppsOrder } from './apps';
+export { readDiskFrappeCoreConstraint, resolveAppPlan, type AppPlanResult } from './app-plan';
+export { orchestrateBenchUpdate } from './update';
 export { orchestrateBenchCreation } from './creation';
 export { waitForBenchContainers, orchestrateBenchStart, orchestrateBenchStop } from './lifecycle';
 export { orchestrateBenchBuild, orchestrateBenchCleaning } from './maintenance';

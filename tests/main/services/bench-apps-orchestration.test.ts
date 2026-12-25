@@ -685,4 +685,91 @@ describe('bench app orchestration', () => {
 
     expect(updateMock).toHaveBeenCalledWith(bench.id, { apps: ['frappe'] });
   });
+
+  it('discovers and fetches required_apps from hooks.py after cloning when stored metadata is empty', async () => {
+    const bench: Bench = {
+      id: 'bench-apps-008',
+      name: 'bench-apps',
+      path: benchPath,
+      frappeVersion: 'version-16',
+      apps: ['frappe', 'erpnext'],
+      status: 'running',
+      httpPort: 8080,
+      timestamps: {
+        createdAt: new Date('2026-01-01T00:00:00.000Z').toISOString(),
+        updatedAt: new Date('2026-01-01T00:00:00.000Z').toISOString(),
+      },
+    };
+
+    const customAppsRepo = {
+      findAll: vi.fn(async () => [
+        {
+          id: 'custom-lms',
+          name: 'lms',
+          title: 'Learning',
+          type: 'github' as const,
+          source: 'https://github.com/frappe/lms',
+          branch: 'version-16',
+          requiredApps: [],
+          timestamps: {
+            createdAt: new Date('2026-01-01T00:00:00.000Z').toISOString(),
+            updatedAt: new Date('2026-01-01T00:00:00.000Z').toISOString(),
+          },
+        },
+      ]),
+    };
+
+    const appCatalogRepo = {
+      findById: vi.fn(async (id: string) => {
+        if (id !== 'payments') return null;
+        return {
+          id: 'payments',
+          name: 'Payments',
+          description: 'Payments',
+          source: 'https://github.com/frappe/payments',
+          version: 'latest',
+          category: 'business' as const,
+          installBranches: { 'version-16': 'version-16' },
+          compatibility: {},
+        };
+      }),
+    };
+
+    execPromiseMock.mockImplementation(async (_cmd: string, args: string[]) => {
+      if (args.includes('get-app') && args.includes('https://github.com/frappe/lms')) {
+        const lmsHooksDir = path.join(benchPath, 'apps', 'lms', 'lms');
+        fs.mkdirSync(lmsHooksDir, { recursive: true });
+        fs.writeFileSync(path.join(lmsHooksDir, 'hooks.py'), 'required_apps = ["frappe/payments"]\n');
+      }
+      return { code: 0, stdout: '', stderr: '' };
+    });
+
+    const updateMock = vi.fn(async () => bench);
+
+    orchestrateBenchAppChanges(
+      bench,
+      { update: updateMock },
+      appCatalogRepo,
+      customAppsRepo,
+      false,
+      bench.apps,
+      ['frappe', 'erpnext', 'custom-lms']
+    );
+
+    expect(queuedRun).not.toBeNull();
+    await queuedRun?.(context);
+
+    const getAppCalls = execPromiseMock.mock.calls.filter((call) => {
+      const args = call[1] as string[];
+      return args.includes('get-app');
+    });
+
+    expect(getAppCalls).toHaveLength(2);
+    expect(getAppCalls[0]?.[1]).toEqual(
+      expect.arrayContaining(['get-app', '--branch', 'version-16', 'https://github.com/frappe/lms'])
+    );
+    expect(getAppCalls[1]?.[1]).toEqual(
+      expect.arrayContaining(['get-app', '--branch', 'version-16', 'https://github.com/frappe/payments'])
+    );
+  });
 });

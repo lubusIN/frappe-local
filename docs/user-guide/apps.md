@@ -44,6 +44,12 @@ Choose **Add App** and wait for the entry to appear in **My Apps**. Then use the
 
 For private repositories, enable **Share SSH Keys with Benches** in **Settings → Advanced** and ensure your host SSH keys can access the repository. This mounts your local `~/.ssh` directory into benches read-only. Changing the setting may require restarting running benches; the UI asks for confirmation.
 
+## Update apps
+
+When updates are available for Frappe or installed apps on a bench, a blue dot appears on the bench in **Benches** and an **Updates (N)** button appears in the bench header. Click it to review installed vs. available versions and select which updates to apply—Frappe always updates first. Individual app cards also include an **Update** option in their menu when a newer version is available.
+
+If an app's update requires a newer Frappe version than the bench currently runs, it is blocked until Frappe is selected or updated first. If you add an app whose folder already exists in `apps/`, Frappe Local prompts you to either **Use existing** or **Overwrite & Reinstall**.
+
 ## Remove apps
 
 Uninstall an app from each site that uses it before removing its code from the bench. The app checks usage and blocks bench removal while an app is still in use. Core Frappe cannot be removed through the normal app-removal flow.

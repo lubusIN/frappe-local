@@ -26,10 +26,12 @@ export const ipcChannels = {
   customAppsDelete: 'custom-apps:delete',
   customAppsExtract: 'custom-apps:extract',
   appsCheckUsage: 'apps:check-usage',
+  appsCheckExistingFolder: 'apps:check-existing-folder',
   benchesList: 'benches:list',
   benchesPickFolder: 'benches:pick-folder',
   benchesCreate: 'benches:create',
   benchesBuild: 'benches:build',
+  benchesUpdateApps: 'benches:update-apps',
   benchesUpdate: 'benches:update',
   benchesDelete: 'benches:delete',
   benchesLogs: 'benches:logs',
@@ -133,6 +135,12 @@ export type AppUsageResult = {
   readonly sites: string[];
 };
 
+export type InstalledAppMeta = {
+  readonly version?: string;
+  readonly branch?: string;
+  readonly commit?: string;
+};
+
 export type BenchListItem = {
   readonly id: string;
   readonly name: string;
@@ -142,6 +150,8 @@ export type BenchListItem = {
   readonly status: 'queued' | 'running' | 'stopped' | 'success' | 'failure';
   readonly appCount: number;
   readonly apps: string[];
+  readonly installedAppMeta?: Record<string, InstalledAppMeta>;
+  readonly frappeLatestByBranch?: Record<string, { version: string; commit: string }>;
   readonly createdAt: string;
   readonly updatedAt: string;
 };
@@ -172,6 +182,7 @@ export type BenchUpdateInput = {
 
   readonly status?: 'queued' | 'running' | 'stopped' | 'success' | 'failure';
   readonly apps?: string[];
+  readonly overwriteApps?: string[];
 };
 
 export type SiteListItem = {
@@ -199,6 +210,7 @@ export type SiteUpdateInput = {
   readonly path?: string;
   readonly status?: 'queued' | 'ready' | 'failure';
   readonly apps?: string[];
+  readonly overwriteApps?: string[];
 };
 
 export type SettingsItem = {
@@ -258,6 +270,7 @@ export type RendererBridge = {
   readonly deleteCustomApp: (id: string) => Promise<boolean>;
   readonly extractCustomApp: (type: 'github' | 'local', source: string) => Promise<ExtractedCustomAppMetadata>;
   readonly checkAppUsage: (identifiers: string[], benchId?: string) => Promise<AppUsageResult>;
+  readonly checkExistingAppFolder: (benchId: string, appId: string) => Promise<string | null>;
   readonly listBenches: () => Promise<BenchListItem[]>;
   readonly pickBenchFolder: () => Promise<string | null>;
   readonly createBench: (input: BenchCreateInput) => Promise<BenchListItem>;
@@ -270,6 +283,7 @@ export type RendererBridge = {
   readonly openAppInEditor: (benchId: string | null, appName: string, inContainer: boolean) => Promise<boolean>;
 
   readonly buildBench: (id: string) => Promise<boolean>;
+  readonly updateBenchApps: (id: string, apps?: string[]) => Promise<boolean>;
   readonly cleanBenchSites: (id: string) => Promise<boolean>;
   readonly listSites: () => Promise<SiteListItem[]>;
   readonly createSite: (input: SiteCreateInput) => Promise<SiteListItem>;

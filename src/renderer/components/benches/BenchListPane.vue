@@ -137,8 +137,14 @@
                     size="xs"
                     class="text-ink-gray-6"
                   />
+                  <Tooltip
+                    v-if="getBenchUpdateCount(bench) > 0"
+                    :text="`${getBenchUpdateCount(bench)} app update${getBenchUpdateCount(bench) === 1 ? '' : 's'} available`"
+                  >
+                    <span class="inline-block size-2 rounded-full bg-surface-blue-6 shrink-0" />
+                  </Tooltip>
                   <span
-                    v-else-if="bench.frappeVersion"
+                    v-if="!isResourceBusy(bench.id) && bench.frappeVersion"
                     class="text-xs font-mono text-ink-gray-5"
                   >{{ bench.frappeVersion }}</span>
                 </div>
@@ -153,7 +159,9 @@
 
 <script setup lang="ts">
 import { computed, reactive } from 'vue';
-import { Button, FormControl, ScrollArea, Spinner } from 'frappe-ui';
+import { Button, FormControl, ScrollArea, Spinner, Tooltip } from 'frappe-ui';
+import { useAppCatalog } from '@frappe-local/renderer/composables/data';
+import { countBenchUpdates, type AppUpdateSourceInfo } from '@frappe-local/renderer/utils/catalog/app-updates';
 import { List, ListCell, ListRow, ListRows } from 'frappe-ui/list';
 import StatePanel from '@frappe-local/renderer/components/ui/StatePanel.vue';
 import EmptyState from '@frappe-local/renderer/components/ui/EmptyState.vue';
@@ -183,6 +191,11 @@ const filterSelection = computed({
   get: () => filters.status || SELECT_ALL,
   set: (value: string) => { filters.status = value === SELECT_ALL ? '' : value; },
 });
+
+const { getAppInfo } = useAppCatalog();
+
+const getBenchUpdateCount = (bench: BenchListItem): number =>
+  countBenchUpdates(bench, (appId) => getAppInfo(appId) as AppUpdateSourceInfo);
 
 const filteredBenches = computed(() => {
   return props.benches.filter((bench) => {

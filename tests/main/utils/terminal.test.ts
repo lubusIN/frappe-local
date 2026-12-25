@@ -32,10 +32,14 @@ const mockSpawn = vi.fn((_executable: string, _args: string[], _options: Record<
   };
 });
 
-vi.mock('node:child_process', () => ({
-  exec: (cmd: string, cb?: ((error: unknown, result: { stdout: string; stderr: string }) => void)) => mockExec(cmd, cb),
-  spawn: (executable: string, args: string[], options: Record<string, unknown>) => mockSpawn(executable, args, options),
-}));
+vi.mock('node:child_process', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:child_process')>();
+  return {
+    ...actual,
+    exec: (cmd: string, cb?: ((error: unknown, result: { stdout: string; stderr: string }) => void)) => mockExec(cmd, cb),
+    spawn: (executable: string, args: string[], options: Record<string, unknown>) => mockSpawn(executable, args, options),
+  };
+});
 
 describe('terminal utilities', () => {
   beforeEach(() => {

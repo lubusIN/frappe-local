@@ -54,6 +54,18 @@
           v-if="selectedBench"
           class="flex shrink-0 items-center gap-1 [-webkit-app-region:no-drag]"
         >
+          <Button
+            v-if="selectedBenchUpdateCount > 0"
+            variant="ghost"
+            size="sm"
+            icon-left="lucide-arrow-up-circle"
+            class="!h-7 !px-2 !text-xs"
+            tooltip="View and select updates"
+            :disabled="updating || deleting || isResourceBusy(selectedBench.id)"
+            @click="showUpdateAppsDialog = true"
+          >
+            Updates ({{ selectedBenchUpdateCount }})
+          </Button>
           <Dropdown
             :options="getBenchMoreActions(selectedBench)"
             align="end"
@@ -188,21 +200,66 @@
       title="App in use"
       :usage="usageData"
     />
+    <UpdateAppsDialog
+      v-if="selectedBench"
+      v-model:open="showUpdateAppsDialog"
+      :bench="selectedBench"
+      :submitting="updating"
+      @confirm="(appIds) => onConfirmSelectedUpdates(selectedBench!, appIds)"
+    />
+    <Dialog
+      v-model="overwriteDialogOpen"
+      title="App folder already exists"
+      size="md"
+    >
+      <template #default>
+        <p class="text-sm text-ink-gray-6">
+          <strong class="text-ink-gray-9">apps/{{ overwriteConflictFolder }}</strong> already exists on bench
+          <strong class="text-ink-gray-9">{{ selectedBench?.name }}</strong>.
+          Choose whether to keep the existing folder or overwrite it with a fresh clone.
+        </p>
+      </template>
+      <template #actions>
+        <div class="flex w-full items-center justify-end gap-2">
+          <Button
+            variant="subtle"
+            @click="onCancelOverwriteDialog"
+          >
+            Cancel
+          </Button>
+          <Button
+            variant="outline"
+            @click="onResolveOverwrite(false)"
+          >
+            Use existing
+          </Button>
+          <Button
+            variant="outline"
+            theme="red"
+            @click="onResolveOverwrite(true)"
+          >
+            Overwrite & Reinstall
+          </Button>
+        </div>
+      </template>
+    </Dialog>
   </div>
 </template>
 
 <script setup lang="ts">
-import { Badge, Button, Dropdown, PageHeaderBase, PageHeaderTitle, Tabs, Spinner, toast } from 'frappe-ui';
+import { Badge, Button, Dialog, Dropdown, PageHeaderBase, PageHeaderTitle, Tabs, Spinner, toast } from 'frappe-ui';
 import { computed, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { toastTask } from '@frappe-local/renderer/composables/ui/toastTask';
 import ConfirmationDialog from '@frappe-local/renderer/components/dialogs/ConfirmationDialog.vue';
+import UpdateAppsDialog from '@frappe-local/renderer/components/dialogs/UpdateAppsDialog.vue';
 import BenchListPane from '@frappe-local/renderer/components/benches/BenchListPane.vue';
 import BenchOverviewTab from '@frappe-local/renderer/components/benches/BenchOverviewTab.vue';
 import BenchAppsTab from '@frappe-local/renderer/components/benches/BenchAppsTab.vue';
 import { useConfirmAction, trackSiteCreationToast } from '@frappe-local/renderer/composables/ui';
-import { useProgressCenter, useResourceTaskState, runAndWaitForTask, useEditorStatus, useDiagnostics } from '@frappe-local/renderer/composables/system';
+import { useIpc, useProgressCenter, useResourceTaskState, runAndWaitForTask, useEditorStatus, useDiagnostics } from '@frappe-local/renderer/composables/system';
 import { useAppCatalog, useBenches, useSites } from '@frappe-local/renderer/composables/data';
+import { countBenchUpdates, type AppUpdateSourceInfo } from '@frappe-local/renderer/utils/catalog/app-updates';
 import { useAppHealth } from '@frappe-local/renderer/composables/system/useAppHealth';
 import BenchWizardDialog from '@frappe-local/renderer/components/dialogs/BenchWizardDialog.vue';
 import SiteWizardDialog from '@frappe-local/renderer/components/dialogs/SiteWizardDialog.vue';
@@ -355,7 +412,11 @@ const queueBenchAppsUpdate = async (nextApps: readonly string[]) => {
   return update(bench.id, { apps: normalizedNextApps });
 };
 
-const onAddBenchApp = async (appId: string) => {
+const overwriteDialogOpen = ref(false);
+const overwritePendingAppId = ref<string | null>(null);
+const overwriteConflictFolder = ref('');
+
+const executeAddBenchApp = async (appId: string, overwrite: boolean) => {
   const bench = selectedBenchForApps.value;
   if (!bench || !canMutateApps.value) {
     return;
@@ -364,7 +425,10 @@ const onAddBenchApp = async (appId: string) => {
   const nextApps = normalizeSelection([...bench.apps, appId]);
 
   const promise = runAndWaitForTask(
-    () => queueBenchAppsUpdate(nextApps),
+    () => update(bench.id, {
+      apps: normalizeSelection(nextApps),
+      ...(overwrite ? { overwriteApps: [appId] } : {}),
+    }),
     'bench', bench.id, /^(Get) app .* on /i
   ).then(async (res) => {
     await Promise.all([refresh(true), refreshSites(true)]);
@@ -373,8 +437,8 @@ const onAddBenchApp = async (appId: string) => {
 
   const appTitle = getAppTitle(appId);
   toastTask(promise, {
-    loading: `Getting app ${appTitle} for bench ${bench.name}`,
-    success: `Got app ${appTitle} on bench ${bench.name}`,
+    loading: `${overwrite ? 'Reinstalling' : 'Getting'} app ${appTitle} for bench ${bench.name}`,
+    success: `${overwrite ? 'Reinstalled' : 'Got'} app ${appTitle} on bench ${bench.name}`,
     error: `Failed to get app ${appTitle}`,
     action: {
       label: 'View logs',
@@ -384,6 +448,40 @@ const onAddBenchApp = async (appId: string) => {
       },
     },
   });
+};
+
+const onCancelOverwriteDialog = () => {
+  overwriteDialogOpen.value = false;
+  overwritePendingAppId.value = null;
+  overwriteConflictFolder.value = '';
+};
+
+const onResolveOverwrite = async (overwrite: boolean) => {
+  const appId = overwritePendingAppId.value;
+  onCancelOverwriteDialog();
+  if (!appId) return;
+  await executeAddBenchApp(appId, overwrite);
+};
+
+const onAddBenchApp = async (appId: string) => {
+  const bench = selectedBenchForApps.value;
+  if (!bench || !canMutateApps.value) {
+    return;
+  }
+
+  try {
+    const existingFolder = await ipc.checkExistingAppFolder(bench.id, appId);
+    if (existingFolder) {
+      overwritePendingAppId.value = appId;
+      overwriteConflictFolder.value = existingFolder;
+      overwriteDialogOpen.value = true;
+      return;
+    }
+  } catch {
+    // Proceed with safe default (skip if folder exists)
+  }
+
+  await executeAddBenchApp(appId, false);
 };
 
 const onRequestRemoveBenchApp = async (appId: string) => {
@@ -487,6 +585,47 @@ const {
   open: confirmDeleteBench,
   cancel: cancelDeleteBench,
 } = useConfirmAction();
+
+const ipc = useIpc();
+
+const selectedBenchUpdateCount = computed(() => {
+  const bench = selectedBench.value;
+  if (!bench) return 0;
+  return countBenchUpdates(bench, (appId) => getAppInfo(appId) as AppUpdateSourceInfo);
+});
+
+const showUpdateAppsDialog = ref(false);
+
+const onConfirmSelectedUpdates = async (bench: BenchListItem, appIds: string[]) => {
+  showUpdateAppsDialog.value = false;
+  await onUpdateBenchApps(bench, appIds);
+};
+
+const onUpdateBenchApps = async (bench: BenchListItem, apps?: string[]) => {
+  const label = apps?.length ? apps.join(', ') : 'Frappe and all apps';
+  const promise = runAndWaitForTask(
+    () => ipc.updateBenchApps(bench.id, apps),
+    'bench',
+    bench.id,
+    /^Update /i,
+  ).then(async (res) => {
+    await Promise.all([refresh(true), refreshSites(true)]);
+    return res;
+  });
+
+  toastTask(promise, {
+    loading: `Updating ${label} on ${bench.name}...`,
+    success: `Updated ${label} on ${bench.name}.`,
+    error: `Failed to update ${label} on ${bench.name}.`,
+    action: {
+      label: 'View logs',
+      onClick: (e?: Event) => {
+        e?.preventDefault();
+        selectedTaskId.value = getLatestRelevantTaskId(bench.id);
+      },
+    },
+  });
+};
 
 const getBenchMoreActions = (bench: BenchListItem) => {
   const actions = [

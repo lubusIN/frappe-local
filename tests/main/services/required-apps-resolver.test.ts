@@ -121,4 +121,47 @@ describe('resolveRequiredAppsOrder', () => {
 
     expect(result).toEqual(['app_b', 'app_a']);
   });
+
+  it('normalizes owner/repo required apps against installed, catalog, and custom apps', async () => {
+    const catalog: Record<string, AppCatalogItem> = {
+      lms: makeCatalogItem('lms', ['frappe/payments']),
+      payments: makeCatalogItem('payments', ['frappe']),
+    };
+
+    let autoAddCalls = 0;
+    const onMissingRequiredApp = async () => {
+      autoAddCalls++;
+      return null;
+    };
+
+    const whenInstalled = await resolveRequiredAppsOrder({
+      requestedApps: ['lms'],
+      installedApps: ['payments'],
+      appCatalogRepo: { findById: async (id) => catalog[id] ?? null },
+      customAppsList: [],
+      onMissingRequiredApp,
+    });
+    expect(whenInstalled).toEqual(['lms']);
+    expect(autoAddCalls).toBe(0);
+
+    const whenInCatalog = await resolveRequiredAppsOrder({
+      requestedApps: ['lms'],
+      installedApps: [],
+      appCatalogRepo: { findById: async (id) => catalog[id] ?? null },
+      customAppsList: [],
+      onMissingRequiredApp,
+    });
+    expect(whenInCatalog).toEqual(['payments', 'lms']);
+    expect(autoAddCalls).toBe(0);
+
+    const whenInCustomApps = await resolveRequiredAppsOrder({
+      requestedApps: ['lms'],
+      installedApps: [],
+      appCatalogRepo: { findById: async (id) => (id === 'lms' ? (catalog.lms ?? null) : null) },
+      customAppsList: [makeCustomApp('custom-payments-id', 'payments', ['frappe'])],
+      onMissingRequiredApp,
+    });
+    expect(whenInCustomApps).toEqual(['custom-payments-id', 'lms']);
+    expect(autoAddCalls).toBe(0);
+  });
 });

@@ -2,7 +2,8 @@
 import type { IpcMainLike, AppRepositories, IpcOperations } from '../ipc';
 
 import type { CatalogAppItem } from '@frappe-local/shared/core';
-import { extractCustomApp, fetchBreweryCatalog, syncAppCatalogFromBrewery } from '@frappe-local/main/services';
+import { extractCustomApp, fetchBreweryCatalog, findExistingAppFolder, syncAppCatalogFromBrewery } from '@frappe-local/main/services';
+import { readBenchInstalledAppsMeta } from '@frappe-local/main/services/installed-app-reader';
 
 import { ipcChannels } from '@frappe-local/shared/core';
 
@@ -190,30 +191,54 @@ export const registerAppsIpc = (
     return extractCustomApp(type as 'github' | 'local', source as string);
   });
 
+  ipcMainLike.handle(ipcChannels.appsCheckExistingFolder, async (_event: unknown, benchId: unknown, appId: unknown) => {
+    if (typeof benchId !== 'string' || typeof appId !== 'string') return null;
+    const bench = await repositories.benches.findById(benchId);
+    if (!bench) return null;
+
+    const customApps = await repositories.customApps.findAll();
+    const customApp = customApps.find((c) => c.id === appId || c.name === appId);
+    if (customApp?.type === 'local') return null;
+
+    const catalogItem = !customApp ? await repositories.appCatalog.findById?.(appId) ?? null : null;
+    const appSlug = customApp ? customApp.name : appId;
+    const source = customApp?.source ?? catalogItem?.source;
+    return findExistingAppFolder(bench.path, appSlug, source);
+  });
+
   ipcMainLike.handle(ipcChannels.appsCheckUsage, async (_event: unknown, identifiers: unknown, benchId?: unknown) => {
     const benches = await repositories.benches.findAll();
     const sites = await repositories.sites.findAll();
-    
+
     let usedBenches: string[] = [];
     let usedSites: string[] = [];
-    
-    const ids = Array.isArray(identifiers) ? identifiers : [identifiers];
+
+    const ids = (Array.isArray(identifiers) ? identifiers : [identifiers])
+      .filter((id): id is string => typeof id === 'string' && Boolean(id.trim()))
+      .map((id) => id.trim().toLowerCase());
+    const idSet = new Set(ids);
 
     const isAppInList = (appList: string[] | undefined) => {
       if (!appList) return false;
-      return appList.some((appName) => ids.includes(appName));
+      return appList.some((appName) => idSet.has(appName.trim().toLowerCase()));
     };
-    
+
     if (benchId) {
       // Check if any site on the specified bench uses this app
-      const sitesOnBench = sites.filter(s => s.benchId === benchId);
-      usedSites = sitesOnBench.filter(s => isAppInList(s.apps)).map(s => s.name);
+      const sitesOnBench = sites.filter((s) => s.benchId === benchId);
+      usedSites = sitesOnBench.filter((s) => isAppInList(s.apps)).map((s) => s.name);
     } else {
-      // Global check: check all benches and all sites
-      usedBenches = benches.filter(b => isAppInList(b.apps)).map(b => b.name);
-      usedSites = sites.filter(s => isAppInList(s.apps)).map(s => s.name);
+      // Global check: check DB bench.apps, actual bench apps/ on disk, and all sites
+      usedBenches = benches
+        .filter((b) => {
+          if (isAppInList(b.apps)) return true;
+          const diskApps = Object.keys(readBenchInstalledAppsMeta(b.path));
+          return isAppInList(diskApps);
+        })
+        .map((b) => b.name);
+      usedSites = sites.filter((s) => isAppInList(s.apps)).map((s) => s.name);
     }
-    
+
     return {
       inUse: usedBenches.length > 0 || usedSites.length > 0,
       benches: usedBenches,

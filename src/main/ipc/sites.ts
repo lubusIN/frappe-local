@@ -47,18 +47,31 @@ const hasDuplicateSiteHost = (
   });
 };
 
+const pruneOrphanedSites = async (repositories: AppRepositories) => {
+  const [sites, benches] = await Promise.all([
+    repositories.sites.findAll(),
+    repositories.benches.findAll(),
+  ]);
+  const validBenchIds = new Set(benches.map((b) => b.id));
+  const orphans = sites.filter((s) => !validBenchIds.has(s.benchId));
+  for (const orphan of orphans) {
+    await repositories.sites.delete(orphan.id);
+  }
+  return sites.filter((s) => validBenchIds.has(s.benchId));
+};
+
 export const registerSitesIpc = (
   ipcMainLike: IpcMainLike,
   repositories: AppRepositories,
   operations: IpcOperations) => {
   ipcMainLike.handle(ipcChannels.sitesList, async () => {
-    const sites = await repositories.sites.findAll();
+    const sites = await pruneOrphanedSites(repositories);
     return [...sites].sort(byCreatedAtDesc).map(toSiteListItem);
   });
 
   ipcMainLike.handle(ipcChannels.sitesCreate, async (_event: unknown, input: unknown) => {
     const payload = CreateSiteInputSchema.parse(input as SiteCreateInput);
-    const existingSites = await repositories.sites.findAll();
+    const existingSites = await pruneOrphanedSites(repositories);
     const duplicateSite = existingSites.find(s => normalizeSiteHost(s.name) === normalizeSiteHost(payload.name));
     if (duplicateSite) {
       throw new Error(`A site host "${normalizeSiteHost(payload.name)}" already exists. Use a unique site name.`);

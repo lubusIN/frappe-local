@@ -1,3 +1,4 @@
+import { toBenchVersion } from '@frappe-local/shared/core';
 import { AppSchema, DEFAULT_BREWERY_URL, type AppCatalogItem } from '@frappe-local/shared/domain';
 import fs from 'node:fs';
 import { getBinaryPath } from '@frappe-local/main/utils';
@@ -34,16 +35,12 @@ export type BreweryAppItem = {
   min_frappe_version?: string;
   install_branches?: Record<string, string>;
   frappe_core_by_branch?: Record<string, string>;
+  latest_by_branch?: Record<string, { version: string; commit: string }>;
   required_apps?: string[];
 };
 
 type BreweryResponse = {
   apps: BreweryAppItem[];
-};
-
-const toBenchVersion = (version: string): string => {
-  const trimmed = version.trim();
-  return trimmed === '14' || trimmed === '15' || trimmed === '16' ? `version-${trimmed}` : trimmed;
 };
 
 const mapCategory = (item: BreweryAppItem): string => {
@@ -102,6 +99,10 @@ export const normalizeCatalogProviderItem = (item: BreweryAppItem): AppCatalogIt
     description: item.description?.trim() || 'No description available.',
     source: item.repo.trim(),
     installBranches: Object.keys(installBranches).length > 0 ? installBranches : undefined,
+    latestByBranch:
+      item.latest_by_branch && Object.keys(item.latest_by_branch).length > 0
+        ? item.latest_by_branch
+        : undefined,
     requiredApps: requiredApps && requiredApps.length > 0 ? requiredApps : undefined,
     version: 'latest',
     category: mapCategory(item),

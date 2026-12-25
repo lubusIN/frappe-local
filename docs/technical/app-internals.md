@@ -4,7 +4,9 @@ App handling has three layers: discovering metadata, making source available in 
 
 ## Catalog loading
 
-`catalog-provider.ts` reads the bundled `bin/apps.json` seed and normalizes Brewery entries into the shared app schema. Normalization handles IDs, categories, icons, supported Frappe versions, and per-version installation branches. The seed version controls storage reseeding; it is separate from an app's version or repository branch.
+`catalog-provider.ts` reads the bundled `bin/apps.json` seed and normalizes Brewery entries into the shared app schema. Normalization handles IDs, categories, icons, supported Frappe versions, required apps, per-version installation branches, `frappe_core_by_branch` compatibility constraints, and `latest_by_branch` release refs. The seed version controls storage reseeding; it is separate from an app's version or repository branch.
+
+`scripts/sync-catalog.js` (`npm run sync:catalog`) and `scripts/download-binaries.js` also cache the official Frappe logo to `src/renderer/public/frappe-logo.png` and generate `bin/frappe-releases.json` via `git ls-remote` so Frappe Core update checks do not require adding `frappe` to Frappe Brewery.
 
 Bootstrap also starts a background registry synchronization using the configured Brewery URL. For a URL ending in `.json`, the fetcher tries that URL directly. Otherwise it tries `/index/apps.json`, `/apps.json`, then the base URL. It accepts an array or an object containing an `apps` array, filters required fields, and validates normalized items. Fetch attempts use an abort timer and return useful errors rather than requiring the window to wait for catalog startup.
 
@@ -12,7 +14,7 @@ A missing or unreadable bundled catalog yields an empty seed. Remote metadata re
 
 ## Custom-app extraction
 
-`custom-app-extractor.ts` uses bundled Git through `dugite` for GitHub metadata extraction. It discovers the remote default branch, shallow-clones to a temporary directory, reads metadata, and cleans up that temporary checkout. Local extraction reads the selected source directory.
+`custom-app-extractor.ts` delegates GitHub and local metadata extraction to `@lubusin/frappe-extract`, using bundled Git through `dugite` for remote operations. It discovers the remote default branch, shallow-clones to a temporary directory, reads metadata (including `required_apps`, branch compatibility, and release refs), and cleans up that temporary checkout. Local extraction reads the selected source directory.
 
 Metadata is extracted from text such as `hooks.py`, `pyproject.toml`, license files, and known icon locations. It does not import and execute `hooks.py` to obtain these fields. Regex-based extraction has limits: dynamically computed metadata may not be recognized. Extracted metadata and branch information are saved as a custom-app registration.
 
@@ -20,7 +22,13 @@ Registration is separate from installation. The temporary metadata checkout is n
 
 ## Bench app operations
 
-`src/main/services/bench-orchestration/apps.ts` computes app changes and resolves catalog/custom-app entries. Repository apps are fetched through `bench get-app` with dependency resolution, overwrite behavior, and a selected branch. Catalog branch mappings and custom-app branch metadata influence that selection.
+`src/main/services/bench-orchestration/apps.ts` computes app changes and resolves catalog/custom-app entries. Repository apps are fetched through `bench get-app --branch <branch> <source>` **without** `--resolve-deps` or an implicit `--overwrite`:
+
+- `resolveRequiredAppsOrder()` resolves `required_apps` deterministically from stored metadata and on-disk `hooks.py`, normalizing `owner/repo` refs against installed, catalog, and **My Apps** entries. Missing required apps are auto-added to **My Apps** when possible, and cycle detection prevents infinite recursion.
+- `resolveAppPlan()` (`app-plan.ts`) inspects actual `apps/` on disk via `installed-app-reader.ts` rather than trusting cached DB state alone, and validates `frappe_core` compatibility early before running `bench get-app`.
+- Existing app folders are detected beforehand via `findExistingAppFolder()`. By default they are kept; `--overwrite` is only passed when the user explicitly confirms **Overwrite & Reinstall**.
+
+`src/main/services/bench-orchestration/update.ts` handles targeted and bulk bench updates: it orders `frappe` first followed by resolved dependencies, checks compatibility, runs `git -C apps/<slug> pull --ff-only`, refreshes Python dependencies (`bench pip install -e`), rebuilds assets (`bench build --app`), syncs the detected Frappe version back to storage, migrates ready sites, and restarts bench processes if running.
 
 Local custom apps are mounted into `/workspace/apps/<app-name>`, then their Python/frontend dependencies and assets are prepared. Because this is a mount, source changes affect the original host folder; removal must not confuse a mounted source directory with a disposable downloaded checkout.
 
