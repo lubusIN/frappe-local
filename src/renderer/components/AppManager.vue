@@ -56,12 +56,21 @@
     >
       Loading apps…
     </div>
-    <div
+    <EmptyState
       v-else-if="displayedApps.length === 0"
-      class="px-2 py-3 text-xs text-center text-ink-gray-6"
+      :icon="emptyState.icon"
+      :title="emptyState.title"
+      :description="emptyState.description"
     >
-      No matching apps.
-    </div>
+      <Button
+        v-if="emptyState.showClearFilters"
+        size="sm"
+        variant="subtle"
+        @click="clearFilters"
+      >
+        Clear filters
+      </Button>
+    </EmptyState>
 
     <div
       v-else
@@ -223,6 +232,7 @@
 
 <script setup lang="ts">
 import { FormControl, Button, Dropdown, Badge, Tooltip, toast } from 'frappe-ui';
+import EmptyState from '@frappe-local/renderer/components/ui/EmptyState.vue';
 import { computed, ref} from 'vue';
 import { checkAppFrappeCompatibility, type CatalogAppItem } from '@frappe-local/shared/core';
 import { useAppCatalogFilters, useBenches, useCustomApps, getAppPresentationMeta } from '@frappe-local/renderer/composables/data';
@@ -471,4 +481,43 @@ const customAppItems = computed(() =>
 
 const allApps = computed(() => [...catalogAppItems.value, ...customAppItems.value].filter(app => app.appId !== 'frappe'));
 const displayedApps = computed(() => allApps.value.filter((app) => !app.isActive));
+
+const hasActiveFilters = computed(() => Boolean(query.value.trim() || categoryFilter.value));
+
+const clearFilters = () => {
+  query.value = '';
+  categoryFilter.value = '';
+  void reload('');
+};
+
+const emptyState = computed(() => {
+  const targetLabel = props.context === 'site' ? 'site' : 'bench';
+
+  if (allApps.value.length > 0) {
+    return {
+      icon: 'lucide-check-circle-2',
+      title: 'All apps installed',
+      description: hasActiveFilters.value
+        ? `Every matching app is already installed on this ${targetLabel}.`
+        : `All available apps are already installed on this ${targetLabel}.`,
+      showClearFilters: hasActiveFilters.value,
+    };
+  }
+
+  if (hasActiveFilters.value) {
+    return {
+      icon: 'lucide-search',
+      title: 'No matching apps',
+      description: 'No apps match your current search or category filter.',
+      showClearFilters: true,
+    };
+  }
+
+  return {
+    icon: 'lucide-package',
+    title: 'No apps available',
+    description: `There are no compatible apps available to install on this ${targetLabel}.`,
+    showClearFilters: false,
+  };
+});
 </script>
