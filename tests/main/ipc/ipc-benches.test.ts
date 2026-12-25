@@ -15,6 +15,10 @@ vi.mock('../../../src/main/services/bench-orchestration', async () => {
   };
 });
 
+vi.mock('../../../src/main/utils/binaries', () => ({
+  getBinaryPath: (name: string) => `/mock/${name}`,
+}));
+
 vi.mock('../../../src/main/utils/ports', () => ({
   findNextAvailableTcpPort: vi.fn(async (
     startPort: number,
