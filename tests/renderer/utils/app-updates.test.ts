@@ -65,4 +65,24 @@ describe('app-updates helper', () => {
     expect(getBenchAppUpdateInfo(bench, 'helpdesk', catalog.helpdesk!)?.blocked).toBe(true);
     expect(getBenchAppUpdateInfo(bench, 'erpnext', catalog.erpnext!)?.hasUpdate).toBe(false);
   });
+
+  it('does not flag post-tag commits on the same semver as an update', () => {
+    const bench = {
+      frappeVersion: '16.64.0',
+      installedAppMeta: {
+        buzz: {
+          version: '1.4.0',
+          branch: 'main',
+          commit: '41039e51234567890abcdef1234567890abcdef1',
+        },
+      },
+    };
+
+    const info: AppUpdateSourceInfo = {
+      name: 'buzz',
+      latestByBranch: { main: { version: '1.4.0', commit: '5532d3a' } },
+    };
+
+    expect(getBenchAppUpdateInfo(bench, 'buzz', info)?.hasUpdate).toBe(false);
+  });
 });

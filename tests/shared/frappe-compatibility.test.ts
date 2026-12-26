@@ -73,11 +73,22 @@ describe('getAppUpdateInfo', () => {
     expect(info.blocked).toBe(false);
   });
 
-  it('detects update when version matches but commit changed', () => {
+  it('does not flag an update when semver matches even if commit differs', () => {
     const info = getAppUpdateInfo({
       installed: { version: '16.4.0', branch: 'version-16', commit: 'aaa' },
       latestByBranch: { 'version-16': { version: '16.4.0', commit: 'bbb' } },
       benchFrappeVersion: '16.70.0',
+    });
+
+    expect(info.hasUpdate).toBe(false);
+    expect(info.blocked).toBe(false);
+  });
+
+  it('detects update by commit when versions are not semver', () => {
+    const info = getAppUpdateInfo({
+      installed: { version: 'develop', branch: 'develop', commit: 'aaa' },
+      latestByBranch: { develop: { version: 'develop', commit: 'bbb' } },
+      benchFrappeVersion: 'develop',
     });
 
     expect(info.hasUpdate).toBe(true);

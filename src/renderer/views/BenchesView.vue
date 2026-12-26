@@ -56,15 +56,14 @@
         >
           <Button
             v-if="selectedBenchUpdateCount > 0"
-            variant="ghost"
+            variant="subtle"
             size="sm"
             icon-left="lucide-arrow-up-circle"
-            class="!h-7 !px-2 !text-xs"
             tooltip="View and select updates"
             :disabled="updating || deleting || isResourceBusy(selectedBench.id)"
             @click="showUpdateAppsDialog = true"
           >
-            Updates ({{ selectedBenchUpdateCount }})
+            Updates
           </Button>
           <Dropdown
             :options="getBenchMoreActions(selectedBench)"

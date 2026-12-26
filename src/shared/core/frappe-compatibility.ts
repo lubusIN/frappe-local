@@ -159,13 +159,21 @@ export const getAppUpdateInfo = (params: {
   const cur = installed.version ? parseSemver(installed.version) : null;
   const lat = parseSemver(latest.version);
   const semverDiff = cur && lat ? compareSemver(lat, cur) : null;
+  const commitsMatch = (a: string, b: string): boolean => {
+    const left = a.trim().toLowerCase();
+    const right = b.trim().toLowerCase();
+    if (!left || !right) return false;
+    if (left === right) return true;
+    return left.length >= 7 && right.length >= 7 && (left.startsWith(right) || right.startsWith(left));
+  };
+
   const commitDiffers = Boolean(
     installed.commit &&
     latest.commit &&
-    installed.commit.toLowerCase() !== latest.commit.toLowerCase(),
+    !commitsMatch(installed.commit, latest.commit),
   );
   const hasUpdate = semverDiff !== null
-    ? semverDiff > 0 || (semverDiff === 0 && commitDiffers)
+    ? semverDiff > 0
     : commitDiffers;
 
   if (!hasUpdate) {

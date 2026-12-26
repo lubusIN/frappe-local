@@ -75,16 +75,8 @@
                     >
                       Core
                     </Badge>
-                    <Badge
-                      v-if="!row.blocked"
-                      theme="blue"
-                      variant="subtle"
-                      size="sm"
-                    >
-                      Update
-                    </Badge>
                     <Tooltip
-                      v-else-if="row.blockReason"
+                      v-if="row.blocked && row.blockReason"
                       :text="row.blockReason"
                     >
                       <Badge
@@ -106,10 +98,32 @@
               </ListCell>
 
               <ListCell class="self-center justify-end shrink-0 pl-3">
-                <div class="font-mono text-xs text-ink-gray-6 whitespace-nowrap">
-                  <span>{{ row.currentVersion || '—' }}</span>
-                  <span class="mx-1 text-ink-gray-4">→</span>
-                  <span class="font-medium text-ink-gray-9">{{ row.latestVersion || 'latest' }}</span>
+                <div class="flex items-center gap-2 whitespace-nowrap">
+                  <div class="flex flex-col items-end gap-1">
+                    <span class="font-mono text-xs text-ink-gray-6">{{ row.currentVersion || '—' }}</span>
+                    <Badge
+                      v-if="row.currentCommit || row.latestCommit"
+                      size="sm"
+                      variant="subtle"
+                      theme="gray"
+                      class="font-mono"
+                    >
+                      {{ shortCommit(row.currentCommit) }}
+                    </Badge>
+                  </div>
+                  <span class="text-xs text-ink-gray-4">→</span>
+                  <div class="flex flex-col items-start gap-1">
+                    <span class="font-mono text-xs font-medium text-ink-gray-9">{{ row.latestVersion || 'latest' }}</span>
+                    <Badge
+                      v-if="row.currentCommit || row.latestCommit"
+                      size="sm"
+                      variant="subtle"
+                      theme="gray"
+                      class="font-mono"
+                    >
+                      {{ shortCommit(row.latestCommit) }}
+                    </Badge>
+                  </div>
                 </div>
               </ListCell>
             </ListRow>
@@ -189,7 +203,9 @@ const rows = computed(() => {
       isCore,
       branch: installed?.branch,
       currentVersion: installed?.version,
+      currentCommit: installed?.commit,
       latestVersion: update.latestVersion,
+      latestCommit: update.latestCommit,
       baseBlocked: update.blocked,
       blocked,
       blockReason: update.blockReason,
@@ -245,6 +261,8 @@ const toggleAll = () => {
     selected.value = new Set(selectableAppIds.value);
   }
 };
+
+const shortCommit = (commit?: string): string => (commit ? commit.slice(0, 7) : '—');
 
 const onConfirm = () => {
   if (selected.value.size === 0) return;
