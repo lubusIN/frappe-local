@@ -59,59 +59,22 @@
       </template>
     </DiagnosticsPanel>
 
-    <ConfirmationDialog
-      :open="showResetConfirm"
-      title="Reset"
-      message="This will permanently remove all local benches/sites data, containers, and the dedicated Podman VM. Type RESET to continue."
-      confirm-label="Reset"
-      confirmation-phrase="RESET"
-      :typed-value="ResetTypedValue"
-      @update:typed-value="onUpdateResetTypedValue"
-      @cancel="onCancelReset"
-      @confirm="onConfirmReset"
-    />
+    <ResetEnvironmentDialog v-model:open="showResetConfirm" />
   </div>
 </template>
 
 <script setup lang="ts">
-import { Button, toast } from 'frappe-ui';
+import { Button, PageHeader } from 'frappe-ui';
 import { ref } from 'vue';
 import DiagnosticsPanel from '@frappe-local/renderer/components/DiagnosticsPanel.vue';
-import ConfirmationDialog from '@frappe-local/renderer/components/dialogs/ConfirmationDialog.vue';
-import { ACTIVITIES_STORAGE_KEY, useDiagnostics } from '@frappe-local/renderer/composables/system';
-import { PageHeader } from 'frappe-ui';
+import ResetEnvironmentDialog from '@frappe-local/renderer/components/dialogs/ResetEnvironmentDialog.vue';
+import { useDiagnostics } from '@frappe-local/renderer/composables/system';
 
-const { report, running, fixing, resetting, error, run, fix, Reset } = useDiagnostics();
+const { report, running, fixing, resetting, error, run, fix } = useDiagnostics();
 
 const showResetConfirm = ref(false);
-const ResetTypedValue = ref('');
-const resetStartTime = ref(0);
 
 const onOpenResetConfirm = (): void => {
   showResetConfirm.value = true;
-  ResetTypedValue.value = '';
-};
-
-const onCancelReset = (): void => {
-  showResetConfirm.value = false;
-  ResetTypedValue.value = '';
-};
-
-const onUpdateResetTypedValue = (value: string): void => {
-  ResetTypedValue.value = value;
-};
-
-const onConfirmReset = async (): Promise<void> => {
-  onCancelReset();
-
-  resetStartTime.value = Date.now();
-  const ok = await Reset();
-  if (!ok) {
-    return;
-  }
-
-  localStorage.removeItem(ACTIVITIES_STORAGE_KEY);
-  toast.success('Development state reset. Reloading app');
-  window.location.reload();
 };
 </script>

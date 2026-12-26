@@ -44,6 +44,14 @@ export const appRouteDefinitions: AppRouteDefinition[] = [
   },
 ];
 
+export const navigationIconMap: Record<string, string> = {
+  '/sites': 'lucide-app-window',
+  '/custom-apps': 'lucide-blocks',
+  '/benches': 'lucide-boxes',
+  '/activity': 'lucide-activity',
+  '/diagnostics': 'lucide-zap',
+};
+
 export const navigationItems: NavigationItem[] = [
   {
     label: 'Sites',

@@ -27,6 +27,22 @@
             </div>
           </div>
 
+          <!-- Search -->
+          <div class="px-2 pb-1">
+            <SidebarItem
+              label="Search"
+              icon="lucide-search"
+              @click="openCommandPalette"
+            >
+              <template #suffix>
+                <KeyboardShortcut
+                  combo="Mod+K"
+                  class="mr-1.5"
+                />
+              </template>
+            </SidebarItem>
+          </div>
+
           <!-- Navigation -->
           <ScrollArea
             class="min-h-0 flex-1"
@@ -37,7 +53,7 @@
                 v-for="item in mainNavItems"
                 :key="item.path"
                 :label="item.label"
-                :icon="iconComponentMap[item.path] || 'lucide-globe'"
+                :icon="navigationIconMap[item.path] || 'lucide-globe'"
                 :route="item.path"
                 :active="item.path === '/sites' ? (route.path === '/' || route.path.startsWith('/sites')) : route.path.startsWith(item.path)"
               >
@@ -186,6 +202,32 @@
       @close="closeSettings"
     />
 
+    <CommandPaletteDialog
+      @create-site="showQuickCreateSite = true"
+      @create-bench="showQuickCreateBench = true"
+      @add-custom-app="openQuickAddCustomApp"
+      @reset-environment="showQuickResetConfirm = true"
+    />
+
+    <ResetEnvironmentDialog v-model:open="showQuickResetConfirm" />
+
+    <SiteWizardDialog
+      v-model:open="showQuickCreateSite"
+      @created="onQuickSiteCreated"
+    />
+
+    <BenchWizardDialog
+      v-model:open="showQuickCreateBench"
+      @created="onQuickBenchCreated"
+    />
+
+    <AddCustomAppModal
+      v-if="showQuickAddCustomApp"
+      :initial-source="quickAddCustomAppUrl"
+      @close="closeQuickAddCustomApp"
+      @added="onQuickCustomAppAdded"
+    />
+
     <TaskLogDialog
       v-if="selectedTaskLog"
       :task="selectedTaskLog"
@@ -286,18 +328,24 @@
 </template>
 
 <script setup lang="ts">
-import { Alert, Badge, Button, DesktopShell, ScrollArea, Sidebar, SidebarItem, toast, LoadingIndicator } from 'frappe-ui';
+import { Alert, Badge, Button, DesktopShell, KeyboardShortcut, ScrollArea, Sidebar, SidebarItem, toast, LoadingIndicator, useKeyboardShortcut } from 'frappe-ui';
 import { computed, onMounted, ref, watch } from 'vue';
-import { RouterView, useRoute } from 'vue-router';
+import { RouterView, useRoute, useRouter } from 'vue-router';
 import AppLogo from '@frappe-local/renderer/components/ui/AppLogo.vue';
+import AddCustomAppModal from '@frappe-local/renderer/components/dialogs/AddCustomAppModal.vue';
+import BenchWizardDialog from '@frappe-local/renderer/components/dialogs/BenchWizardDialog.vue';
+import CommandPaletteDialog from '@frappe-local/renderer/components/dialogs/CommandPaletteDialog.vue';
+import ResetEnvironmentDialog from '@frappe-local/renderer/components/dialogs/ResetEnvironmentDialog.vue';
 import SettingsDialog from '@frappe-local/renderer/components/dialogs/SettingsDialog.vue';
+import SiteWizardDialog from '@frappe-local/renderer/components/dialogs/SiteWizardDialog.vue';
 import TaskLogDialog from '@frappe-local/renderer/components/dialogs/TaskLogDialog.vue';
 import ErrorNotice from '@frappe-local/renderer/components/ui/ErrorNotice.vue';
-import { handledFailureTaskIds, handledSuccessTaskIds, isIpcBridgeAvailable, useFrontDoorStatus, useProgressCenter, useDiagnostics } from '@frappe-local/renderer/composables/system';
+import { handledFailureTaskIds, handledSuccessTaskIds, isIpcBridgeAvailable, useFrontDoorStatus, useProgressCenter, useResourceTaskState, useDiagnostics } from '@frappe-local/renderer/composables/system';
 import { useAppCatalog, useBenches, useBenchesPolling, useCustomApps, useSites, useSitesPolling } from '@frappe-local/renderer/composables/data';
-import { useSettingsDialog } from '@frappe-local/renderer/composables/ui';
+import { trackSiteCreationToast, useCommandPalette, useSettingsDialog } from '@frappe-local/renderer/composables/ui';
+import type { BenchListItem, SiteListItem } from '@frappe-local/shared/core';
 
-import { navigationItems } from '@frappe-local/renderer/router/routes';
+import { navigationIconMap, navigationItems } from '@frappe-local/renderer/router/navigation';
 
 import { findUnhandledCancelledTask, findUnhandledFailedTask, findUnhandledSuccessfulTasks } from '@frappe-local/renderer/controllers';
 
@@ -306,7 +354,7 @@ useBenchesPolling();
 useSitesPolling();
 const { sites, refresh: refreshSites } = useSites();
 const { benches, refresh: refreshBenches } = useBenches();
-const { customApps } = useCustomApps();
+const { customApps, refresh: refreshCustomApps } = useCustomApps();
 const { report } = useDiagnostics();
 
 const isCollapsed = ref(false);
@@ -319,14 +367,64 @@ const getItemCount = (path: string) => {
 };
 
 const route = useRoute();
+const router = useRouter();
 const isWinOrLinux = computed(() => {
   const ua = navigator.userAgent.toLowerCase();
   return ua.includes('win') || ua.includes('linux');
 });
 const showIpcWarning = computed(() => !isIpcBridgeAvailable());
 const { isOpen: isSettingsOpen, open: openSettings, close: closeSettings } = useSettingsDialog();
+const { open: openCommandPalette, toggle: toggleCommandPalette } = useCommandPalette();
 const { tasks, activeLogTaskId } = useProgressCenter();
 const { isFrontDoorAvailable } = useFrontDoorStatus();
+
+const { getLatestRelevantTaskId: getLatestRelevantSiteTaskId } = useResourceTaskState(
+  'site',
+  computed(() => tasks.value || [])
+);
+
+const showQuickCreateSite = ref(false);
+const showQuickCreateBench = ref(false);
+const showQuickAddCustomApp = ref(false);
+const showQuickResetConfirm = ref(false);
+const quickAddCustomAppUrl = ref<string | undefined>(undefined);
+
+const openQuickAddCustomApp = (url?: string) => {
+  quickAddCustomAppUrl.value = url;
+  showQuickAddCustomApp.value = true;
+};
+
+const closeQuickAddCustomApp = () => {
+  showQuickAddCustomApp.value = false;
+  quickAddCustomAppUrl.value = undefined;
+};
+
+const onQuickSiteCreated = (site: SiteListItem) => {
+  trackSiteCreationToast(site, {
+    refreshSites,
+    selectedTaskId: activeLogTaskId,
+    getLatestRelevantTaskId: getLatestRelevantSiteTaskId,
+  });
+  void router.push({ path: '/sites', query: { siteId: site.id } });
+};
+
+const onQuickBenchCreated = (bench: BenchListItem) => {
+  void refreshBenches(true);
+  void router.push({ path: '/benches', query: { benchId: bench.id } });
+};
+
+const onQuickCustomAppAdded = () => {
+  void refreshCustomApps(true);
+  void router.push('/custom-apps');
+};
+
+useKeyboardShortcut({
+  combo: 'Mod+K',
+  description: 'Open command palette',
+  allowInInput: true,
+  allowInDialog: true,
+  handler: () => toggleCommandPalette(),
+});
 
 const wslBlocked = ref(false);
 const wslInstalling = ref(false);
@@ -466,14 +564,6 @@ watch(
   },
   { deep: true }
 );
-
-const iconComponentMap: Record<string, string> = {
-  '/activity': 'lucide-activity',
-  '/benches': 'lucide-boxes',
-  '/sites': 'lucide-app-window',
-  '/custom-apps': 'lucide-blocks',
-  '/diagnostics': 'lucide-zap',
-};
 
 const mainNavItems = computed(() =>
   navigationItems.filter((item) => item.path !== '/settings')

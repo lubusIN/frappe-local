@@ -185,7 +185,7 @@
 <script setup lang="ts">
 import { Badge, Button, Dropdown, PageHeaderBase, PageHeaderTitle, Tabs, toast } from 'frappe-ui';
 import { computed, onMounted, ref, watch } from 'vue';
-import { useRouter } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 import ConfirmationDialog from '@frappe-local/renderer/components/dialogs/ConfirmationDialog.vue';
 import { usePersistedSelection, trackSiteCreationToast } from '@frappe-local/renderer/composables/ui';
 
@@ -201,6 +201,7 @@ import { useAppCatalog, useBenches, useSites } from '@frappe-local/renderer/comp
 import type { SiteListItem } from '@frappe-local/shared/core';
 
 const ipc = useIpc();
+const route = useRoute();
 const router = useRouter();
 
 const {
@@ -428,6 +429,16 @@ watch(
   (list) => {
     if (list.length > 0 && (!selectedSiteId.value || !sites.value.some((s) => s.id === selectedSiteId.value))) {
       selectedSiteId.value = list[0]?.id;
+    }
+  },
+  { immediate: true }
+);
+
+watch(
+  () => route.query.siteId,
+  (siteId) => {
+    if (typeof siteId === 'string' && siteId && sites.value.some((s) => s.id === siteId)) {
+      selectedSiteId.value = siteId;
     }
   },
   { immediate: true }

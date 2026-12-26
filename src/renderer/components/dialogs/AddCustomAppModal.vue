@@ -163,13 +163,17 @@ import type { CustomAppListItem, ExtractedCustomAppMetadata } from '@frappe-loca
 import { useSshKeys } from '@frappe-local/renderer/composables/system';
 import GithubIcon from '../icons/GithubIcon.vue';
 
+const props = defineProps<{
+  initialSource?: string;
+}>();
+
 const emit = defineEmits<{
   (e: 'close'): void;
   (e: 'added', app: CustomAppListItem): void;
 }>();
 
 const appType = ref<'github' | 'local'>('github');
-const source = ref('');
+const source = ref(props.initialSource ?? '');
 const isExtracting = ref(false);
 const isSaving = ref(false);
 const error = ref<string | null>(null);
@@ -182,6 +186,9 @@ onMounted(async () => {
   const settings = await window.frappeLocal?.getSettings();
   if (settings) {
     shareSshKeysEnabled.value = settings.shareSshKeys;
+  }
+  if (props.initialSource) {
+    checkVisibility(props.initialSource);
   }
 });
 
