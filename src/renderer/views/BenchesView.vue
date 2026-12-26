@@ -255,7 +255,7 @@ import UpdateAppsDialog from '@frappe-local/renderer/components/dialogs/UpdateAp
 import BenchListPane from '@frappe-local/renderer/components/benches/BenchListPane.vue';
 import BenchOverviewTab from '@frappe-local/renderer/components/benches/BenchOverviewTab.vue';
 import BenchAppsTab from '@frappe-local/renderer/components/benches/BenchAppsTab.vue';
-import { useConfirmAction, usePersistedSelection, trackSiteCreationToast } from '@frappe-local/renderer/composables/ui';
+import { useConfirmAction, usePersistedBoolean, usePersistedSelection, trackSiteCreationToast } from '@frappe-local/renderer/composables/ui';
 import { useIpc, useProgressCenter, useResourceTaskState, runAndWaitForTask, useEditorStatus, useDiagnostics } from '@frappe-local/renderer/composables/system';
 import { useAppCatalog, useBenches, useSites } from '@frappe-local/renderer/composables/data';
 import { countBenchUpdates, type AppUpdateSourceInfo } from '@frappe-local/renderer/utils/catalog/app-updates';
@@ -346,7 +346,7 @@ const usageAppTitle = ref('');
 const usageData = ref({ benches: [] as string[], sites: [] as string[] });
 
 const selectedBenchId = usePersistedSelection('frappeLocal:selectedBenchId');
-const showList = ref(true);
+const showList = usePersistedBoolean('frappeLocal:benchesShowList', true);
 
 const selectBench = (id: string) => {
   selectedBenchId.value = id;

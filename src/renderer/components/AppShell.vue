@@ -6,6 +6,7 @@
     <template #sidebar>
       <Sidebar
         v-model:collapsed="isCollapsed"
+        collapsed-width="4.25rem"
         class="border-r border-outline-gray-1 bg-surface-gray-1"
       >
         <div class="flex h-full flex-col py-2">
@@ -154,44 +155,46 @@
               </template>
             </Alert>
 
-            <Dropdown
-              side="top"
-              align="start"
-              :offset="6"
-              :match-trigger-width="!isCollapsed"
-              :options="appearanceOptions"
-            >
-              <template #trigger="{ open }">
-                <SidebarItem
-                  label="Appearance"
-                  icon="lucide-sun-moon"
-                  :active="open"
-                />
-              </template>
-              <template #item-suffix="{ item }">
-                <i
-                  v-if="item.value === currentTheme"
-                  class="lucide-check size-4 text-ink-gray-7"
-                />
-              </template>
-            </Dropdown>
-            <SidebarItem
-              label="Settings"
-              :icon="'lucide-settings'"
-              :active="isSettingsOpen"
-              @click="openSettings"
-            />
-            <SidebarItem
-              :label="isCollapsed ? 'Expand' : 'Collapse'"
-              @click="isCollapsed = !isCollapsed"
-            >
-              <template #prefix>
-                <i
-                  class="lucide-panel-right-open size-4 text-ink-gray-6 transition-transform duration-300 ease-in-out"
-                  :class="{ 'rotate-180': isCollapsed }"
-                />
-              </template>
-            </SidebarItem>
+            <div class="flex flex-col gap-1 border-t border-outline-gray-1 pt-2">
+              <Dropdown
+                side="top"
+                align="start"
+                :offset="6"
+                :match-trigger-width="!isCollapsed"
+                :options="appearanceOptions"
+              >
+                <template #trigger="{ open }">
+                  <SidebarItem
+                    label="Appearance"
+                    icon="lucide-sun-moon"
+                    :active="open"
+                  />
+                </template>
+                <template #item-suffix="{ item }">
+                  <i
+                    v-if="item.value === currentTheme"
+                    class="lucide-check size-4 text-ink-gray-7"
+                  />
+                </template>
+              </Dropdown>
+              <SidebarItem
+                label="Settings"
+                icon="lucide-settings"
+                :active="isSettingsOpen"
+                @click="openSettings"
+              />
+              <SidebarItem
+                :label="isCollapsed ? 'Expand' : 'Collapse'"
+                @click="isCollapsed = !isCollapsed"
+              >
+                <template #prefix>
+                  <i
+                    class="lucide-panel-right-open size-4 text-ink-gray-6 transition-transform duration-300 ease-in-out"
+                    :class="{ 'rotate-180': isCollapsed }"
+                  />
+                </template>
+              </SidebarItem>
+            </div>
           </div>
         </div>
       </Sidebar>
@@ -364,7 +367,7 @@ import TaskLogDialog from '@frappe-local/renderer/components/dialogs/TaskLogDial
 import ErrorNotice from '@frappe-local/renderer/components/ui/ErrorNotice.vue';
 import { handledFailureTaskIds, handledSuccessTaskIds, isIpcBridgeAvailable, useFrontDoorStatus, useProgressCenter, useResourceTaskState, useDiagnostics, useTheme, type ThemeMode } from '@frappe-local/renderer/composables/system';
 import { useAppCatalog, useBenches, useBenchesPolling, useCustomApps, useSites, useSitesPolling } from '@frappe-local/renderer/composables/data';
-import { trackSiteCreationToast, useCommandPalette, useSettingsDialog } from '@frappe-local/renderer/composables/ui';
+import { trackSiteCreationToast, useCommandPalette, usePersistedBoolean, useSettingsDialog } from '@frappe-local/renderer/composables/ui';
 import type { BenchListItem, SiteListItem } from '@frappe-local/shared/core';
 
 import { navigationIconMap, navigationItems } from '@frappe-local/renderer/router/navigation';
@@ -379,7 +382,7 @@ const { benches, refresh: refreshBenches } = useBenches();
 const { customApps, refresh: refreshCustomApps } = useCustomApps();
 const { report } = useDiagnostics();
 
-const isCollapsed = ref(false);
+const isCollapsed = usePersistedBoolean('frappeLocal:sidebarCollapsed', false);
 
 const getItemCount = (path: string) => {
   if (path === '/sites') return sites.value.length;
@@ -661,3 +664,30 @@ onMounted(async () => {
   }
 });
 </script>
+
+<style scoped>
+:deep([data-slot='sidebar'][data-state='collapsed'] [data-slot='sidebar-item']) {
+  width: 2.25rem;
+  height: 2.25rem;
+  margin-inline: auto;
+}
+
+:deep([data-slot='sidebar'][data-state='collapsed'] [data-slot='sidebar-item'] > a),
+:deep([data-slot='sidebar'][data-state='collapsed'] [data-slot='sidebar-item'] > button) {
+  justify-content: center;
+  padding-inline: 0;
+}
+
+:deep([data-slot='sidebar'][data-state='collapsed'] [data-slot='sidebar-item'] > a > span:last-child),
+:deep([data-slot='sidebar'][data-state='collapsed'] [data-slot='sidebar-item'] > button > span:last-child),
+:deep([data-slot='sidebar'][data-state='collapsed'] [data-slot='sidebar-item-suffix']) {
+  display: none;
+}
+
+:deep([data-slot='sidebar'][data-state='collapsed'] [data-slot='sidebar-item'] svg),
+:deep([data-slot='sidebar'][data-state='collapsed'] [data-slot='sidebar-item'] i) {
+  width: 1.125rem;
+  height: 1.125rem;
+  font-size: 1.125rem;
+}
+</style>

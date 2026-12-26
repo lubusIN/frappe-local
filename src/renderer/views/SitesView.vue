@@ -187,7 +187,7 @@ import { Badge, Button, Dropdown, PageHeaderBase, PageHeaderTitle, Tabs, toast }
 import { computed, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import ConfirmationDialog from '@frappe-local/renderer/components/dialogs/ConfirmationDialog.vue';
-import { usePersistedSelection, trackSiteCreationToast } from '@frappe-local/renderer/composables/ui';
+import { usePersistedBoolean, usePersistedSelection, trackSiteCreationToast } from '@frappe-local/renderer/composables/ui';
 
 import SiteListPane from '@frappe-local/renderer/components/sites/SiteListPane.vue';
 import SiteOverviewTab from '@frappe-local/renderer/components/sites/SiteOverviewTab.vue';
@@ -293,7 +293,7 @@ const getDisplayLabel = (row: SiteListItem) => {
 };
 
 const selectedSiteId = usePersistedSelection('frappeLocal:selectedSiteId');
-const showList = ref(true);
+const showList = usePersistedBoolean('frappeLocal:sitesShowList', true);
 
 const selectSite = (id: string) => {
   selectedSiteId.value = id;

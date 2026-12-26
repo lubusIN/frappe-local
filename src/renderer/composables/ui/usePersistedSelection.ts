@@ -29,3 +29,20 @@ export const usePersistedSelection = (storageKey: string) => {
 
   return selectedId;
 };
+
+const readStoredBoolean = (key: string, defaultValue: boolean): boolean => {
+  const raw = readStoredValue(key);
+  if (raw === 'true') return true;
+  if (raw === 'false') return false;
+  return defaultValue;
+};
+
+export const usePersistedBoolean = (storageKey: string, defaultValue = false) => {
+  const state = ref<boolean>(readStoredBoolean(storageKey, defaultValue));
+
+  watch(state, (value) => {
+    writeStoredValue(storageKey, String(value));
+  });
+
+  return state;
+};
