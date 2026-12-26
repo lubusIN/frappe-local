@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import { getBinaryPath } from '@frappe-local/main/utils';
 import { fetchRemoteIconAsDataUrl } from '../../../scripts/utils/icon-fetcher.js';
 
-export const APP_CATALOG_SEED_VERSION = 15;
+export const APP_CATALOG_SEED_VERSION = 16;
 
 /**
  * Matches the Frappe Marketplace & Brewery `index/apps.json` entry schema.
@@ -50,17 +50,23 @@ const mapCategory = (item: BreweryAppItem): string => {
 
   for (const raw of candidates) {
     const normalized = raw.trim().toLowerCase();
-    if (['core', 'business', 'productivity', 'learning', 'tools'].includes(normalized)) {
-      return normalized;
+    if (normalized === 'applications') {
+      return 'applications';
     }
-    if (normalized === 'customer relations' || normalized === 'crm-support' || normalized === 'crm & support') {
-      return 'crm-support';
+    if (normalized === 'compliance') {
+      return 'compliance';
     }
-    if (normalized === 'business & operations' || normalized === 'applications') {
-      return 'business';
+    if (normalized === 'developer tools' || normalized === 'developer-tools') {
+      return 'developer-tools';
     }
-    if (normalized === 'utilities' || normalized === 'developer tools' || normalized === 'integrations' || normalized === 'extensions') {
-      return 'tools';
+    if (normalized === 'extensions') {
+      return 'extensions';
+    }
+    if (normalized === 'integrations') {
+      return 'integrations';
+    }
+    if (normalized === 'utilities') {
+      return 'utilities';
     }
   }
 

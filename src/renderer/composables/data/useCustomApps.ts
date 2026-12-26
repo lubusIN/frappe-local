@@ -3,8 +3,31 @@ import type { CustomAppListItem } from '@frappe-local/shared/core';
 import { stripIpcPrefix } from '@frappe-local/shared/core';
 import type { CreateCustomAppInput, UpdateCustomAppInput } from '@frappe-local/shared/domain';
 import { useIpc } from '@frappe-local/renderer/composables/system/useIpc';
+import { toastTask } from '@frappe-local/renderer/composables/ui/toastTask';
+
+export type PendingCustomApp = {
+  readonly id: string;
+  readonly name: string;
+  readonly title: string;
+  readonly description: string;
+  readonly type: 'github' | 'local';
+  readonly source: string;
+  readonly status: 'extracting' | 'failed';
+  readonly error?: string;
+};
+
+const deriveAppNameFromSource = (type: 'github' | 'local', source: string): string => {
+  const trimmed = source.trim().replace(/\/+$/, '').replace(/\.git$/i, '');
+  if (type === 'github') {
+    const parts = trimmed.split(/[/:]/).filter(Boolean);
+    return parts[parts.length - 1] || 'custom-app';
+  }
+  const parts = trimmed.split(/[/\\]/).filter(Boolean);
+  return parts[parts.length - 1] || 'custom-app';
+};
 
 const customApps = ref<CustomAppListItem[]>([]);
+const pendingCustomApps = ref<PendingCustomApp[]>([]);
 const loading = ref(false);
 const updating = ref(false);
 const deleting = ref(false);
@@ -130,8 +153,86 @@ export const useCustomApps = () => {
     }
   };
 
+  const runPendingExtraction = async (pending: PendingCustomApp) => {
+    const task = (async () => {
+      const metadata = await window.frappeLocal?.extractCustomApp(pending.type, pending.source);
+      if (!metadata) {
+        throw new Error('Failed to extract app metadata');
+      }
+      const created = await ipc.createCustomApp({
+        name: metadata.name,
+        title: metadata.title,
+        description: metadata.description || '',
+        type: pending.type,
+        source: pending.source,
+        branch: metadata.branch,
+        license: metadata.license,
+        requiredApps: metadata.requiredApps,
+        installBranches: metadata.installBranches,
+        releases: metadata.releases,
+        compatibility: metadata.compatibility,
+        icon: metadata.icon,
+      });
+      await load(true);
+      pendingCustomApps.value = pendingCustomApps.value.filter((item) => item.id !== pending.id);
+      return created;
+    })();
+
+    toastTask(task, {
+      loading: `Adding ${pending.title}…`,
+      success: `Added ${pending.title}`,
+      error: `Failed to add ${pending.title}`,
+    });
+
+    try {
+      await task;
+    } catch (err) {
+      const message = err instanceof Error ? stripIpcPrefix(err.message) : 'Failed to extract app metadata';
+      pendingCustomApps.value = pendingCustomApps.value.map((item) =>
+        item.id === pending.id
+          ? { ...item, status: 'failed', error: message }
+          : item
+      );
+    }
+  };
+
+  const enqueue = (type: 'github' | 'local', source: string): PendingCustomApp => {
+    const name = deriveAppNameFromSource(type, source);
+    const pending: PendingCustomApp = {
+      id: `pending-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      name,
+      title: name,
+      description: 'Fetching app details…',
+      type,
+      source,
+      status: 'extracting',
+    };
+    pendingCustomApps.value = [pending, ...pendingCustomApps.value];
+    void runPendingExtraction(pending);
+    return pending;
+  };
+
+  const retryPending = (id: string) => {
+    const existing = pendingCustomApps.value.find((item) => item.id === id);
+    if (!existing || existing.status === 'extracting') return;
+    const updated: PendingCustomApp = {
+      ...existing,
+      status: 'extracting',
+      error: undefined,
+    };
+    pendingCustomApps.value = pendingCustomApps.value.map((item) =>
+      item.id === id ? updated : item
+    );
+    void runPendingExtraction(updated);
+  };
+
+  const dismissPending = (id: string) => {
+    pendingCustomApps.value = pendingCustomApps.value.filter((item) => item.id !== id);
+  };
+
   return {
     customApps,
+    pendingCustomApps,
     loading,
     updating,
     deleting,
@@ -140,6 +241,9 @@ export const useCustomApps = () => {
     create,
     update,
     remove,
+    enqueue,
+    retryPending,
+    dismissPending,
     checkAppUsage,
     openInEditor,
     refresh: load,

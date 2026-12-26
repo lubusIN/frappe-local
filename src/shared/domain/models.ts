@@ -41,12 +41,12 @@ export const AppCompatibilitySchema = z.object({
 });
 
 export const AppCategorySchema = z.enum([
-  'core',
-  'business',
-  'crm-support',
-  'productivity',
-  'learning',
-  'tools',
+  'applications',
+  'compliance',
+  'developer-tools',
+  'extensions',
+  'integrations',
+  'utilities',
   'other',
 ]);
 

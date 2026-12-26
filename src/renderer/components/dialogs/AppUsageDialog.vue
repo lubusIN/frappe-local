@@ -25,6 +25,25 @@
       </p>
 
       <div class="space-y-4">
+        <div v-if="usage.apps && usage.apps.length > 0">
+          <h4 class="text-xs-semibold text-ink-gray-9 mb-2 uppercase tracking-wider">
+            Dependent Apps
+          </h4>
+          <ul class="space-y-1">
+            <li
+              v-for="app in usage.apps"
+              :key="app"
+              class="text-sm text-ink-gray-6 flex items-center gap-2"
+            >
+              <span
+                class="lucide-package w-4 text-ink-gray-4"
+                aria-hidden="true"
+              />
+              {{ app }}
+            </li>
+          </ul>
+        </div>
+
         <div v-if="usage.benches.length > 0">
           <h4 class="text-xs-semibold text-ink-gray-9 mb-2 uppercase tracking-wider">
             Benches
@@ -89,6 +108,7 @@ defineProps<{
   usage: {
     benches: string[];
     sites: string[];
+    apps?: string[];
   };
 }>();
 

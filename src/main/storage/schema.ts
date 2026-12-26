@@ -8,6 +8,7 @@ export type StorageMetadata = {
   readonly createdAt: string;
   readonly updatedAt: string;
   readonly appCatalogSeedVersion: number;
+  readonly appCatalogSeedHash?: string;
   readonly lastMigratedAt: string | null;
 };
 
@@ -24,7 +25,8 @@ export type StorageSnapshot = {
 
 export const createDefaultStorageSnapshot = (
   appCatalogSeed: AppCatalogItem[],
-  appCatalogSeedVersion = DEFAULT_APP_CATALOG_SEED_VERSION
+  appCatalogSeedVersion = DEFAULT_APP_CATALOG_SEED_VERSION,
+  appCatalogSeedHash?: string
 ): StorageSnapshot => {
   const timestamp = new Date().toISOString();
 
@@ -34,6 +36,7 @@ export const createDefaultStorageSnapshot = (
       createdAt: timestamp,
       updatedAt: timestamp,
       appCatalogSeedVersion: appCatalogSeedVersion,
+      ...(appCatalogSeedHash ? { appCatalogSeedHash } : {}),
       lastMigratedAt: null,
     },
     benches: [],

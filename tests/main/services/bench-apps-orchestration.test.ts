@@ -94,7 +94,7 @@ describe('bench app orchestration', () => {
           description: 'test',
           source: 'https://github.com/frappe/payments',
           version: '15.0.0',
-          category: 'business' as const,
+          category: 'applications' as const,
           installBranches: {
             'version-16': 'version-16',
           },
@@ -349,7 +349,7 @@ describe('bench app orchestration', () => {
           source: 'https://github.com/frappe/builder',
           installBranch: 'develop',
           version: '16.0.0',
-          category: 'tools' as const,
+          category: 'developer-tools' as const,
           compatibility: {
             minimumFrappeVersion: '15.0.0',
           },
@@ -412,7 +412,7 @@ describe('bench app orchestration', () => {
             develop: 'develop',
           },
           version: 'v1.24.1',
-          category: 'crm-support' as const,
+          category: 'extensions' as const,
           compatibility: {
             supportedBenchVersions: ['version-15', 'version-16', 'develop'],
           },
@@ -469,7 +469,7 @@ describe('bench app orchestration', () => {
           source: 'https://github.com/frappe/wiki',
           installBranch: 'master',
           version: 'v2.0.1',
-          category: 'productivity' as const,
+          category: 'utilities' as const,
           compatibility: {
             supportedBenchVersions: ['version-15', 'version-16', 'develop'],
           },
@@ -728,7 +728,7 @@ describe('bench app orchestration', () => {
           description: 'Payments',
           source: 'https://github.com/frappe/payments',
           version: 'latest',
-          category: 'business' as const,
+          category: 'applications' as const,
           installBranches: { 'version-16': 'version-16' },
           compatibility: {},
         };

@@ -10,7 +10,7 @@ const makeCatalogApp = (id = 'erpnext', name = 'ERPNext'): CatalogAppItem => ({
   description: 'Test app',
   source: 'https://github.com/frappe/erpnext',
   version: '15.0.0',
-  category: 'business',
+  category: 'applications',
   compatibility: {},
 });
 

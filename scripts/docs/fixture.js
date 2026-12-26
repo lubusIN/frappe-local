@@ -28,7 +28,7 @@ export function installScreenshotFixture({ version }) {
     id: 'erpnext', name: 'erpnext', title: 'ERPNext',
     description: 'Open source ERP for your business.',
     source: 'https://github.com/frappe/erpnext', version: 'version-16',
-    category: 'business', compatibility: {},
+    category: 'applications', compatibility: {},
   }];
   const report = {
     checks: [

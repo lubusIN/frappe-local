@@ -249,7 +249,7 @@
       v-if="showQuickAddCustomApp"
       :initial-source="quickAddCustomAppUrl"
       @close="closeQuickAddCustomApp"
-      @added="onQuickCustomAppAdded"
+      @enqueued="onQuickCustomAppEnqueued"
     />
 
     <TaskLogDialog
@@ -379,7 +379,7 @@ useBenchesPolling();
 useSitesPolling();
 const { sites, refresh: refreshSites } = useSites();
 const { benches, refresh: refreshBenches } = useBenches();
-const { customApps, refresh: refreshCustomApps } = useCustomApps();
+const { customApps } = useCustomApps();
 const { report } = useDiagnostics();
 
 const isCollapsed = usePersistedBoolean('frappeLocal:sidebarCollapsed', false);
@@ -459,8 +459,7 @@ const onQuickBenchCreated = (bench: BenchListItem) => {
   void router.push({ path: '/benches', query: { benchId: bench.id } });
 };
 
-const onQuickCustomAppAdded = () => {
-  void refreshCustomApps(true);
+const onQuickCustomAppEnqueued = () => {
   void router.push('/custom-apps');
 };
 
