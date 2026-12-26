@@ -39,7 +39,7 @@
             size="sm"
             variant="solid"
             :loading="isDownloadingUpdate"
-            @click="onDownloadUpdate"
+            @click="$emit('downloadUpdate')"
           >
             Download & Install
           </Button>
@@ -48,7 +48,7 @@
             size="sm"
             variant="subtle"
             :loading="isCheckingForUpdates"
-            @click="onCheckForUpdates"
+            @click="$emit('checkForUpdates')"
           >
             Check Now
           </Button>
