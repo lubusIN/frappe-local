@@ -1,5 +1,5 @@
 import { computed, onMounted, onUnmounted, reactive, ref, toRef, toRefs, watch } from 'vue';
-import { createDefaultProgressCenterState, createProgressCenterController, filterProgressTasks, reconcileSavedProgressTasks, type ProgressTaskSummary } from '@frappe-local/renderer/controllers';
+import { createDefaultProgressCenterState, createProgressCenterController, filterProgressTasks, isProgressTaskActive, reconcileSavedProgressTasks, sortProgressTasksActiveFirst, type ProgressTaskSummary } from '@frappe-local/renderer/controllers';
 import { useIpc } from '@frappe-local/renderer/composables/system/useIpc';
 
 export const ACTIVITIES_STORAGE_KEY = 'frappe-local:activities';
@@ -99,7 +99,9 @@ export const useProgressCenter = () => {
     }
   });
 
-  const filteredTasks = computed(() => filterProgressTasks(globalState));
+  const filteredTasks = computed(() =>
+    sortProgressTasksActiveFirst(filterProgressTasks(globalState))
+  );
 
   const reconnect = async (): Promise<void> => {
     await globalController?.disconnect();
@@ -114,12 +116,25 @@ export const useProgressCenter = () => {
     localStorage.removeItem(ACKNOWLEDGED_TASKS_KEY);
   };
 
+  const clearCompletedTasks = () => {
+    const remaining = globalState.tasks.filter((task) => isProgressTaskActive(task));
+    const remainingIds = new Set(remaining.map((task) => task.taskId));
+    globalState.tasks = remaining;
+    for (const id of Array.from(acknowledgedTasks)) {
+      if (!remainingIds.has(id)) acknowledgedTasks.delete(id);
+    }
+    for (const id of Array.from(handledSuccessTaskIds)) {
+      if (!remainingIds.has(id)) handledSuccessTaskIds.delete(id);
+    }
+  };
+
   return {
     ...toRefs(globalState),
     filteredTasks,
     reconnect,
     acknowledgedTasks,
     clearTasks,
+    clearCompletedTasks,
     activeLogTaskId,
   };
 };

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  countProgressTaskStatuses,
   createDefaultProgressCenterState,
   detectProgressTaskResource,
   filterProgressTasks,
@@ -7,6 +8,7 @@ import {
   findUnhandledSuccessfulTasks,
   MAX_LOGS_PER_TASK,
   reconcileSavedProgressTasks,
+  sortProgressTasksActiveFirst,
   upsertProgressTask,
 } from '../../../src/renderer/controllers/progress';
 import type { ProgressTaskSummary } from '../../../src/renderer/controllers/progress';
@@ -225,5 +227,116 @@ describe('progress', () => {
     const unhandled = findUnhandledSuccessfulTasks(tasks, handledIds);
     expect(unhandled).toHaveLength(1);
     expect(unhandled[0]?.taskId).toBe('task-success-2');
+  });
+
+  it('filters tasks by search query across name, step, message, and error code', () => {
+    const now = new Date('2026-04-19T09:00:00.000Z').valueOf();
+    const state = createDefaultProgressCenterState();
+    state.recentOnly = false;
+    state.tasks = [
+      {
+        taskId: 't1',
+        taskName: 'Migrate site demo.localhost',
+        status: 'failure',
+        type: 'task.failed',
+        message: 'Database connection refused',
+        logs: [],
+        stepName: 'Running migrations',
+        createdAt: '2026-04-19T08:00:00.000Z',
+        timestamp: '2026-04-19T08:05:00.000Z',
+        errorCode: 'db-conn-err',
+        resource: 'site',
+        resourceId: 'demo.localhost',
+      },
+      {
+        taskId: 't2',
+        taskName: 'Create bench alpha',
+        status: 'success',
+        type: 'task.completed',
+        message: 'Done',
+        logs: [],
+        stepName: null,
+        createdAt: '2026-04-19T07:00:00.000Z',
+        timestamp: '2026-04-19T07:10:00.000Z',
+        errorCode: null,
+        resource: 'bench',
+        resourceId: 'alpha',
+      },
+    ];
+
+    state.searchQuery = 'db-conn';
+    expect(filterProgressTasks(state, now).map((t) => t.taskId)).toEqual(['t1']);
+
+    state.searchQuery = 'ALPHA';
+    expect(filterProgressTasks(state, now).map((t) => t.taskId)).toEqual(['t2']);
+
+    state.searchQuery = 'migrations';
+    expect(filterProgressTasks(state, now).map((t) => t.taskId)).toEqual(['t1']);
+  });
+
+  it('counts task statuses respecting recentOnly and sorts active tasks first', () => {
+    const now = new Date('2026-04-19T09:00:00.000Z').valueOf();
+    const tasks: ProgressTaskSummary[] = [
+      {
+        taskId: 'success-newest',
+        taskName: 'Start site',
+        status: 'success',
+        type: 'task.completed',
+        message: 'Done',
+        logs: [],
+        stepName: null,
+        createdAt: '2026-04-19T08:50:00.000Z',
+        timestamp: '2026-04-19T08:55:00.000Z',
+        errorCode: null,
+        resource: 'site',
+        resourceId: 's1',
+      },
+      {
+        taskId: 'running-older',
+        taskName: 'Install app',
+        status: 'running',
+        type: 'task.started',
+        message: 'Installing',
+        logs: [],
+        stepName: 'Cloning repo',
+        createdAt: '2026-04-19T08:40:00.000Z',
+        timestamp: '2026-04-19T08:41:00.000Z',
+        errorCode: null,
+        resource: 'bench',
+        resourceId: 'b1',
+      },
+      {
+        taskId: 'failed-old',
+        taskName: 'Migrate site',
+        status: 'failure',
+        type: 'task.failed',
+        message: 'Oops',
+        logs: [],
+        stepName: null,
+        createdAt: '2026-04-16T08:00:00.000Z',
+        timestamp: '2026-04-16T08:01:00.000Z',
+        errorCode: 'failed',
+        resource: 'site',
+        resourceId: 's2',
+      },
+    ];
+
+    expect(countProgressTaskStatuses(tasks, true, now)).toEqual({
+      all: 2,
+      active: 1,
+      queued: 0,
+      running: 1,
+      cancelling: 0,
+      success: 1,
+      cancelled: 0,
+      failure: 0,
+    });
+
+    expect(countProgressTaskStatuses(tasks, false, now).failure).toBe(1);
+    expect(sortProgressTasksActiveFirst(tasks).map((t) => t.taskId)).toEqual([
+      'running-older',
+      'success-newest',
+      'failed-old',
+    ]);
   });
 });

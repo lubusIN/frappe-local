@@ -34,6 +34,7 @@ export type ProgressCenterState = {
   statusFilter: TaskStatus | 'all';
   resourceFilter: ProgressTaskResource | 'all';
   recentOnly: boolean;
+  searchQuery: string;
 };
 
 export type ProgressCenterBridge = Pick<
@@ -52,6 +53,7 @@ export const createDefaultProgressCenterState = (): ProgressCenterState => ({
   statusFilter: 'all',
   resourceFilter: 'all',
   recentOnly: true,
+  searchQuery: '',
 });
 
 export const reconcileSavedProgressTasks = (tasks: readonly ProgressTaskSummary[]): ProgressTaskSummary[] =>
@@ -164,10 +166,17 @@ export const upsertProgressTask = (
   return sorted.slice(0, MAX_TASKS);
 };
 
+export const isProgressTaskActive = (task: Pick<ProgressTaskSummary, 'status'>): boolean =>
+  task.status === 'running' || task.status === 'queued' || task.status === 'cancelling';
+
 export const filterProgressTasks = (
-  state: Pick<ProgressCenterState, 'tasks' | 'statusFilter' | 'resourceFilter' | 'recentOnly'>,
+  state: Pick<ProgressCenterState, 'tasks' | 'statusFilter' | 'resourceFilter' | 'recentOnly'> & {
+    searchQuery?: string;
+  },
   now = Date.now()
 ): ProgressTaskSummary[] => {
+  const query = (state.searchQuery ?? '').trim().toLowerCase();
+
   return state.tasks.filter((task) => {
     if (state.statusFilter !== 'all' && task.status !== state.statusFilter) {
       return false;
@@ -177,13 +186,78 @@ export const filterProgressTasks = (
       return false;
     }
 
-    if (!state.recentOnly) {
-      return true;
+    if (state.recentOnly && now - Date.parse(task.timestamp) > RECENT_WINDOW_MS) {
+      return false;
     }
 
-    return now - Date.parse(task.timestamp) <= RECENT_WINDOW_MS;
+    if (query) {
+      const haystack = [
+        task.taskName,
+        task.resource,
+        task.resourceId ?? '',
+        task.stepName ?? '',
+        task.message ?? '',
+        task.errorCode ?? '',
+      ]
+        .join(' ')
+        .toLowerCase();
+
+      if (!haystack.includes(query)) {
+        return false;
+      }
+    }
+
+    return true;
   });
 };
+
+export const countProgressTaskStatuses = (
+  tasks: readonly ProgressTaskSummary[],
+  recentOnly = false,
+  now = Date.now()
+) => {
+  const scoped = recentOnly
+    ? tasks.filter((task) => now - Date.parse(task.timestamp) <= RECENT_WINDOW_MS)
+    : tasks;
+
+  const counts = {
+    all: scoped.length,
+    active: 0,
+    queued: 0,
+    running: 0,
+    cancelling: 0,
+    success: 0,
+    cancelled: 0,
+    failure: 0,
+  };
+
+  for (const task of scoped) {
+    if (task.status === 'queued') counts.queued++;
+    else if (task.status === 'running') counts.running++;
+    else if (task.status === 'cancelling') counts.cancelling++;
+    else if (task.status === 'success') counts.success++;
+    else if (task.status === 'cancelled') counts.cancelled++;
+    else if (task.status === 'failure') counts.failure++;
+
+    if (isProgressTaskActive(task)) {
+      counts.active++;
+    }
+  }
+
+  return counts;
+};
+
+export const sortProgressTasksActiveFirst = (
+  tasks: readonly ProgressTaskSummary[]
+): ProgressTaskSummary[] =>
+  [...tasks].sort((left, right) => {
+    const leftActive = isProgressTaskActive(left) ? 1 : 0;
+    const rightActive = isProgressTaskActive(right) ? 1 : 0;
+    if (leftActive !== rightActive) {
+      return rightActive - leftActive;
+    }
+    return Date.parse(right.timestamp) - Date.parse(left.timestamp);
+  });
 
 export const findUnhandledFailedTask = (
   tasks: readonly ProgressTaskSummary[],

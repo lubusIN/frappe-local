@@ -2,108 +2,273 @@
   <Dialog
     v-if="task"
     v-model="isOpen"
-    size="4xl"
+    size="5xl"
     position="top"
-    padding-top="1.25rem"
+    padding-top="6vh"
+    bare
   >
-    <template #title>
-      <div class="flex items-center min-w-0 gap-3">
-        <div class="flex items-center justify-center rounded-6 size-9 shrink-0 bg-surface-gray-2 text-ink-gray-6">
-          <span
-            class="lucide-terminal size-[18px]"
-            aria-hidden="true"
-          />
-        </div>
-        <div class="min-w-0">
-          <div class="flex items-center min-w-0 gap-2">
-            <h3 class="m-0 text-base-semibold truncate text-ink-gray-9">
+    <div class="flex flex-col text-left">
+      <!-- Unified Top Header Bar -->
+      <div class="flex items-center justify-between gap-3 border-b border-outline-gray-1 px-5 py-3.5">
+        <div class="flex items-center min-w-0 gap-2">
+          <Dialog.Title as-child>
+            <h3 class="m-0 text-base-semibold leading-tight truncate text-ink-gray-9">
               {{ formatTaskTitle(task.taskName) }}
             </h3>
-            <Badge
-              class="shrink-0"
-              variant="subtle"
-              :theme="statusThemeValue"
-            >
-              {{ formattedStatus }}
-              <LoadingIndicator
-                v-if="isBusy"
-                class="size-2.5"
-              />
-            </Badge>
-          </div>
-          <p class="mt-1 text-xs truncate text-ink-gray-5">
-            logs from background tasks
-          </p>
+          </Dialog.Title>
+          <TaskStatusBadge
+            :status="task.status"
+            :label="formattedStatus"
+            size="md"
+            match-border
+          />
         </div>
+
+        <Dialog.Close as-child>
+          <Button
+            variant="ghost"
+            size="sm"
+            icon="lucide-x"
+            aria-label="Close"
+          />
+        </Dialog.Close>
       </div>
-    </template>
 
-    <template #default>
-      <div class="overflow-hidden border rounded-6 border-outline-gray-3 bg-surface-base flex flex-col">
-        <!-- Header Bar with Steps count & Search field -->
-        <TaskLogHeader
-          v-model:search-query="searchQuery"
-          :step-count="filteredStepGroups.length"
-          :entry-count-label="entryCountLabel"
-          :all-expanded="allExpanded"
-          @toggle-expand-all="toggleExpandAll"
-        />
-
-        <!-- Grouped Steps Container -->
+      <!-- Full-Bleed Two-Pane Split Body -->
+      <div
+        :class="showStepsSidebar
+          ? 'grid h-[65vh] max-h-[640px] min-h-[300px] grid-cols-1 md:grid-cols-[290px_minmax(0,1fr)]'
+          : 'flex flex-col'"
+      >
+        <!-- Left Pane: Steps & Issues -->
         <div
-          ref="logsContainer"
-          class="max-h-[45vh] min-h-[250px] overflow-y-auto divide-y divide-outline-gray-2 [-webkit-app-region:no-drag]"
-          tabindex="0"
-          @mousedown.stop
+          v-if="showStepsSidebar"
+          class="flex min-h-0 flex-col border-b border-outline-gray-1 md:border-b-0 md:border-r"
         >
           <div
-            v-if="filteredStepGroups.length === 0"
-            class="flex items-center justify-center min-h-48 text-ink-gray-4 text-xs"
+            class="flex h-11 shrink-0 items-center gap-1 border-b border-outline-gray-1 bg-surface-gray-1/60 px-2"
+            role="tablist"
+            aria-label="Log panels"
           >
-            {{ searchQuery ? 'No log lines match your search.' : 'Waiting for log output...' }}
+            <Button
+              size="sm"
+              :variant="leftTab === 'steps' ? 'subtle' : 'ghost'"
+              icon-left="lucide-list-tree"
+              role="tab"
+              :aria-selected="leftTab === 'steps'"
+              @click="leftTab = 'steps'"
+            >
+              Steps
+              <span class="ml-1 tabular-nums text-[11px] text-ink-gray-5">{{ stepGroups.length }}</span>
+            </Button>
+            <Button
+              size="sm"
+              :variant="leftTab === 'issues' ? 'subtle' : 'ghost'"
+              role="tab"
+              :aria-selected="leftTab === 'issues'"
+              @click="leftTab = 'issues'"
+            >
+              <template #prefix>
+                <i
+                  class="lucide-alert-circle size-3.5"
+                  :class="issueEntries.length > 0 ? 'text-ink-red-5' : 'text-ink-gray-5'"
+                  aria-hidden="true"
+                />
+              </template>
+              Issues
+              <Badge
+                class="ml-1"
+                size="sm"
+                variant="subtle"
+                :theme="issueEntries.length > 0 ? 'red' : 'gray'"
+                :label="String(issueEntries.length)"
+              />
+            </Button>
           </div>
 
-          <TaskLogStepGroup
-            v-for="group in filteredStepGroups"
-            :key="group.id"
-            :group="group"
-            :is-expanded="isStepExpanded(group.id)"
-            :is-busy="isBusy"
-            :search-query="searchQuery"
-            @toggle="toggleStep(group.id)"
-          />
+          <!-- Steps List -->
+          <div
+            v-if="leftTab === 'steps'"
+            class="flex-1 min-h-0 overflow-y-auto py-1"
+          >
+            <button
+              v-for="group in stepGroups"
+              :key="group.id"
+              type="button"
+              class="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-outline-gray-3"
+              :class="selectedStepId === group.id
+                ? 'bg-surface-gray-1 font-medium text-ink-gray-9'
+                : 'text-ink-gray-7 hover:bg-surface-gray-1/60'"
+              @click="selectStep(group.id)"
+            >
+              <div class="flex min-w-0 items-center gap-2">
+                <i
+                  v-if="group.status === 'success'"
+                  class="lucide-check-circle-2 size-3.5 shrink-0 text-ink-green-5"
+                />
+                <i
+                  v-else-if="group.status === 'running'"
+                  class="lucide-loader-circle size-3.5 shrink-0 animate-spin text-ink-blue-5"
+                  aria-hidden="true"
+                />
+                <i
+                  v-else-if="group.status === 'failure'"
+                  class="lucide-x-circle size-3.5 shrink-0 text-ink-red-5"
+                />
+                <i
+                  v-else
+                  class="lucide-circle-dashed size-3.5 shrink-0 text-ink-gray-4"
+                />
+                <span class="truncate">{{ group.name }}</span>
+              </div>
+              <TaskTimer
+                :start-time="group.startTime"
+                :end-time="group.endTime"
+                :running="group.status === 'running' && isBusy"
+                :show-label="false"
+                size-class="text-[11px]"
+                :color-class="group.status === 'failure'
+                  ? 'shrink-0 tabular-nums text-ink-red-5'
+                  : 'shrink-0 tabular-nums text-ink-gray-5'"
+              />
+            </button>
+          </div>
+
+          <!-- Issues List -->
+          <div
+            v-else
+            class="flex-1 min-h-0 overflow-y-auto py-1"
+          >
+            <div
+              v-if="issueEntries.length === 0"
+              class="flex h-full min-h-32 items-center justify-center px-4 text-center text-xs text-ink-gray-5"
+            >
+              No errors or warnings
+            </div>
+            <button
+              v-for="issue in issueEntries"
+              :key="issue.key"
+              type="button"
+              class="flex w-full flex-col gap-0.5 border-b border-outline-gray-1 px-3 py-2 text-left transition-colors last:border-b-0 hover:bg-surface-gray-1/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-outline-gray-3"
+              :class="selectedStepId === issue.stepId ? 'bg-surface-gray-1' : ''"
+              @click="selectStep(issue.stepId)"
+            >
+              <div class="flex items-center gap-1.5">
+                <span
+                  class="size-1.5 shrink-0 rounded-full"
+                  :class="issue.level === 'error' ? 'bg-surface-red-7' : 'bg-surface-amber-7'"
+                  aria-hidden="true"
+                />
+                <span class="truncate text-[11px] font-medium text-ink-gray-6">{{ issue.stepName }}</span>
+              </div>
+              <span
+                class="line-clamp-2 font-mono text-[11px] leading-snug"
+                :class="issue.level === 'error' ? 'text-ink-red-7' : 'text-ink-amber-5'"
+              >
+                {{ issue.message }}
+              </span>
+            </button>
+          </div>
         </div>
 
-        <div
-          v-if="displayedLogs.length > 0"
-          class="flex items-center justify-between border-t border-outline-gray-2 px-4 py-2.5 bg-surface-base"
-        >
-          <span class="text-xs text-ink-gray-4">
-            {{ footerStatusLabel }}
-          </span>
-          <TaskTimer
-            :start-time="displayedLogs[0]?.timestamp || 0"
-            :end-time="displayedLogs[displayedLogs.length - 1]?.timestamp"
-            :running="isBusy"
-            size-class="text-xs"
-            color-class="text-ink-gray-4"
-          />
+        <!-- Right Pane: Output -->
+        <div class="flex min-h-0 min-w-0 flex-col">
+          <div class="flex h-11 shrink-0 items-center justify-between gap-3 border-b border-outline-gray-1 bg-surface-gray-1/60 px-4">
+            <div class="flex min-w-0 items-center gap-2">
+              <span class="truncate text-xs font-medium text-ink-gray-7">
+                {{ outputHeaderTitle }}
+              </span>
+              <span class="shrink-0 text-xs text-ink-gray-4">·</span>
+              <span class="shrink-0 text-xs tabular-nums text-ink-gray-5">
+                {{ outputEntryCountLabel }}
+              </span>
+            </div>
+            <div class="w-52 max-w-full shrink-0">
+              <FormControl
+                v-model="searchQuery"
+                type="text"
+                size="sm"
+                placeholder="Search output…"
+                variant="outline"
+              >
+                <template #prefix>
+                  <span
+                    class="lucide-search size-3.5 text-ink-gray-5"
+                    aria-hidden="true"
+                  />
+                </template>
+              </FormControl>
+            </div>
+          </div>
+
+          <div
+            ref="logsContainer"
+            class="flex-1 min-h-0 overflow-auto bg-surface-base py-2 font-mono text-[11.5px] leading-[1.6] antialiased cursor-text select-text [-webkit-app-region:no-drag]"
+            :class="showStepsSidebar ? '' : 'max-h-[60vh]'"
+            tabindex="0"
+            @mousedown.stop
+          >
+            <div
+              v-if="visibleOutputLogs.length === 0"
+              class="flex min-h-32 h-full items-center justify-center px-4 text-xs text-ink-gray-5 font-sans"
+            >
+              {{ searchQuery.trim() ? 'No log lines match your search.' : 'Waiting for log output…' }}
+            </div>
+            <template v-else-if="isSearching">
+              <div
+                v-for="group in searchResultGroups"
+                :key="group.id"
+                class="mb-2 last:mb-0"
+              >
+                <div class="px-4 py-1 font-sans text-[11px] font-medium text-ink-gray-5">
+                  {{ group.name }}
+                </div>
+                <TaskLogLine
+                  v-for="log in group.logs"
+                  :key="`${group.id}-${log.lineNumber}`"
+                  :log="log"
+                />
+              </div>
+            </template>
+            <template v-else>
+              <TaskLogLine
+                v-for="log in visibleOutputLogs"
+                :key="`${selectedStep?.id ?? 'output'}-${log.lineNumber}`"
+                :log="log"
+              />
+            </template>
+          </div>
         </div>
       </div>
-    </template>
 
-    <template #actions>
-      <div class="flex items-center justify-between w-full">
-        <div class="flex items-center gap-2">
+      <!-- Single Unified Footer Bar -->
+      <div class="flex items-center justify-between gap-3 border-t border-outline-gray-1 bg-surface-gray-1/60 px-5 py-2.5">
+        <div class="flex min-w-0 items-center gap-3">
           <Switch
+            v-if="isBusy"
             v-model="autoScroll"
             label="Auto-scroll"
           />
+          <TaskTimer
+            v-if="displayedLogs.length > 0"
+            :start-time="task.createdAt || displayedLogs[0]?.timestamp || 0"
+            :end-time="isBusy ? undefined : (task.timestamp || displayedLogs[displayedLogs.length - 1]?.timestamp)"
+            :running="isBusy"
+            size-class="text-xs"
+            color-class="tabular-nums text-ink-gray-5"
+          />
+          <span
+            v-if="fullLogLoaded"
+            class="text-xs text-ink-gray-4"
+          >
+            · Full log loaded
+          </span>
         </div>
-        <div class="flex justify-end gap-2">
+
+        <div class="flex shrink-0 items-center gap-2">
           <Button
-            v-if="isBusy && isCancellable"
-            size="md"
+            v-if="(task.status === 'running' || task.status === 'queued') && isCancellable"
+            size="sm"
             variant="outline"
             theme="red"
             :loading="isCancelling"
@@ -112,8 +277,8 @@
             Cancel Task
           </Button>
           <Button
-            v-if="task.logs.length > 0 && !fullLogLoaded"
-            size="md"
+            v-if="showLoadFullLogs"
+            size="sm"
             variant="subtle"
             :loading="loadingFullLog"
             @click="onLoadFullLogs"
@@ -122,23 +287,16 @@
           </Button>
           <Button
             v-if="displayedLogs.length > 0"
-            size="md"
+            size="sm"
             variant="subtle"
             :icon-left="'lucide-copy'"
             @click="onCopyLogs"
           >
-            {{ copied ? 'Copied!' : 'Copy' }}
-          </Button>
-          <Button
-            size="md"
-            variant="subtle"
-            @click="emit('close')"
-          >
-            Close
+            {{ copyButtonLabel }}
           </Button>
         </div>
       </div>
-    </template>
+    </div>
   </Dialog>
 
   <ConfirmationDialog
@@ -152,15 +310,15 @@
 </template>
 
 <script setup lang="ts">
-import TaskLogHeader from '@frappe-local/renderer/components/task-logs/TaskLogHeader.vue';
-import TaskLogStepGroup from '@frappe-local/renderer/components/task-logs/TaskLogStepGroup.vue';
-import { Badge, Button, Dialog, LoadingIndicator, Switch, toast } from 'frappe-ui';
+import TaskLogLine from '@frappe-local/renderer/components/task-logs/TaskLogLine.vue';
+import { Badge, Button, Dialog, FormControl, Switch, toast } from 'frappe-ui';
 import ConfirmationDialog from '@frappe-local/renderer/components/dialogs/ConfirmationDialog.vue';
+import TaskStatusBadge from '@frappe-local/renderer/components/ui/TaskStatusBadge.vue';
 import TaskTimer from '@frappe-local/renderer/components/ui/TaskTimer.vue';
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
-import type { ProgressTaskSummary } from '@frappe-local/renderer/controllers';
+import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
+import { MAX_LOGS_PER_TASK, type ProgressTaskSummary } from '@frappe-local/renderer/controllers';
 import type { TaskLogLevel, TaskProgressEvent } from '@frappe-local/shared/domain';
-import { formatStatus, statusTheme } from '@frappe-local/renderer/utils';
+import { formatStatus } from '@frappe-local/renderer/utils';
 import { useIpc } from '@frappe-local/renderer/composables/system';
 import { useAppCatalog } from '@frappe-local/renderer/composables/data';
 
@@ -181,7 +339,9 @@ const loadingFullLog = ref(false);
 const showCancelConfirm = ref(false);
 const isCancelling = ref(false);
 const searchQuery = ref('');
-const expandedSteps = ref<Set<string>>(new Set());
+const leftTab = ref<'steps' | 'issues'>('steps');
+const selectedStepId = ref<string | null>(null);
+const userPickedStep = ref(false);
 const initializedTask = ref<string | null>(null);
 
 const FULL_LOG_LINE_PATTERN = /^\[([^\]]+)\] \[([A-Z]+)\] (?:\[([^|\]]*)\|([^|\]]*)\|([^\]]*)\] )?(.*)$/;
@@ -196,6 +356,13 @@ type DisplayLog = {
   readonly type?: TaskProgressEvent['type'];
 };
 
+type StepLogLine = {
+  readonly lineNumber: number;
+  readonly message: string;
+  readonly timestamp: string;
+  readonly logLevel: TaskLogLevel | null;
+};
+
 type StepGroup = {
   readonly id: string;
   readonly name: string;
@@ -203,12 +370,7 @@ type StepGroup = {
   readonly startTime: string;
   endTime?: string;
   completionSummary?: string;
-  logs: Array<{
-    readonly lineNumber: number;
-    readonly message: string;
-    readonly timestamp: string;
-    readonly logLevel: TaskLogLevel | null;
-  }>;
+  logs: StepLogLine[];
 };
 
 const LOCAL_STORAGE_KEY = 'frappe-local:task-log-auto-scroll';
@@ -228,18 +390,37 @@ const isOpen = computed({
   },
 });
 
-const isBusy = computed(() => props.task?.status === 'running' || props.task?.status === 'queued');
+const isBusy = computed(() =>
+  props.task?.status === 'running'
+  || props.task?.status === 'queued'
+  || props.task?.status === 'cancelling'
+);
 
 const nowMs = ref(Date.now());
-let timerId: ReturnType<typeof setInterval>;
-onMounted(() => {
-  timerId = setInterval(() => {
-    nowMs.value = Date.now();
-  }, 1000);
-});
-onUnmounted(() => {
-  clearInterval(timerId);
-});
+let timerId: ReturnType<typeof setInterval> | null = null;
+
+const stopTickTimer = () => {
+  if (timerId !== null) {
+    clearInterval(timerId);
+    timerId = null;
+  }
+};
+
+watch(
+  () => isOpen.value && isBusy.value,
+  (active) => {
+    stopTickTimer();
+    if (active) {
+      nowMs.value = Date.now();
+      timerId = setInterval(() => {
+        nowMs.value = Date.now();
+      }, 1000);
+    }
+  },
+  { immediate: true }
+);
+
+onUnmounted(stopTickTimer);
 
 const isCancellable = computed(() => {
   if (!props.task) return false;
@@ -251,6 +432,17 @@ const isCancellable = computed(() => {
 });
 
 const fullLogLoaded = computed(() => fullLogText.value !== null);
+
+const showLoadFullLogs = computed(() =>
+  Boolean(props.task && !fullLogLoaded.value && props.task.logs.length >= MAX_LOGS_PER_TASK)
+);
+
+const isSearching = computed(() => searchQuery.value.trim().length > 0);
+
+const copyButtonLabel = computed(() => {
+  if (copied.value) return 'Copied!';
+  return isSearching.value ? 'Copy all' : 'Copy';
+});
 
 const parseFullLogLine = (line: string): DisplayLog => {
   const fallbackTimestamp = props.task?.timestamp ?? new Date().toISOString();
@@ -386,27 +578,80 @@ const stepGroups = computed(() => {
   });
 });
 
-const filteredStepGroups = computed(() => {
-  const q = searchQuery.value.trim().toLowerCase();
-  if (!q) {
-    return stepGroups.value.map((g) => ({ ...g, displayLogs: g.logs, matchCount: undefined }));
+const issueEntries = computed(() => {
+  const entries: Array<{
+    key: string;
+    stepId: string;
+    stepName: string;
+    level: 'error' | 'warning';
+    message: string;
+  }> = [];
+
+  for (const group of stepGroups.value) {
+    for (const log of group.logs) {
+      if (log.logLevel === 'error' || log.logLevel === 'warning') {
+        entries.push({
+          key: `${group.id}-${log.lineNumber}`,
+          stepId: group.id,
+          stepName: group.name,
+          level: log.logLevel,
+          message: log.message,
+        });
+      }
+    }
   }
 
-  return stepGroups.value
-    .map((g) => {
-      const nameMatches = g.name.toLowerCase().includes(q);
-      const matchingLogs = g.logs.filter((l) => l.message.toLowerCase().includes(q));
-      if (!nameMatches && matchingLogs.length === 0) {
-        return null;
-      }
-      return {
-        ...g,
-        displayLogs: matchingLogs.length > 0 ? matchingLogs : g.logs,
-        matchCount: matchingLogs.length,
-      };
-    })
-    .filter((g): g is NonNullable<typeof g> => g !== null);
+  return entries;
 });
+
+const showStepsSidebar = computed(() =>
+  stepGroups.value.length > 1 || issueEntries.value.length > 0
+);
+
+const selectedStep = computed(() =>
+  stepGroups.value.find((group) => group.id === selectedStepId.value)
+  ?? stepGroups.value[stepGroups.value.length - 1]
+  ?? null
+);
+
+const searchResultGroups = computed(() => {
+  const q = searchQuery.value.trim().toLowerCase();
+  if (!q) return [];
+  return stepGroups.value
+    .map((group) => ({
+      id: group.id,
+      name: group.name,
+      logs: group.logs.filter((log) => log.message.toLowerCase().includes(q)),
+    }))
+    .filter((group) => group.logs.length > 0);
+});
+
+const visibleOutputLogs = computed<StepLogLine[]>(() => {
+  if (isSearching.value) {
+    return searchResultGroups.value.flatMap((group) => group.logs);
+  }
+  return selectedStep.value?.logs ?? [];
+});
+
+const outputHeaderTitle = computed(() => {
+  if (isSearching.value) return 'Search results';
+  if (!showStepsSidebar.value) return 'Output';
+  return selectedStep.value?.name || 'Output';
+});
+
+const outputEntryCountLabel = computed(() => {
+  const count = visibleOutputLogs.value.length;
+  const suffix = count === 1 ? 'entry' : 'entries';
+  return `${count} ${suffix}`;
+});
+
+const pickDefaultStepId = (groups: readonly StepGroup[]): string | null => {
+  if (groups.length === 0) return null;
+  if (isBusy.value) return groups[groups.length - 1]?.id ?? null;
+  const firstFailed = groups.find((group) => group.status === 'failure');
+  if (firstFailed) return firstFailed.id;
+  return groups[groups.length - 1]?.id ?? null;
+};
 
 watch(
   () => [props.task?.taskId, stepGroups.value.length] as const,
@@ -414,57 +659,31 @@ watch(
     if (!currentTaskId) return;
     if (initializedTask.value !== currentTaskId) {
       initializedTask.value = currentTaskId;
-      expandedSteps.value.clear();
+      userPickedStep.value = false;
+      leftTab.value = 'steps';
+      selectedStepId.value = pickDefaultStepId(stepGroups.value);
+      return;
     }
 
-    stepGroups.value.forEach((group, index) => {
-      const isLast = index === stepGroups.value.length - 1;
-      if (isLast && (isBusy.value || group.status === 'failure')) {
-        expandedSteps.value.add(group.id);
-      }
-    });
+    if (!userPickedStep.value && isBusy.value) {
+      selectedStepId.value = stepGroups.value[stepGroups.value.length - 1]?.id ?? null;
+    } else if (selectedStepId.value && !stepGroups.value.some((group) => group.id === selectedStepId.value)) {
+      selectedStepId.value = pickDefaultStepId(stepGroups.value);
+    }
   },
   { immediate: true }
 );
 
-const isStepExpanded = (stepId: string) => {
-  if (searchQuery.value.trim() !== '') return true;
-  return expandedSteps.value.has(stepId);
+const selectStep = (stepId: string) => {
+  userPickedStep.value = true;
+  selectedStepId.value = stepId;
+  searchQuery.value = '';
+  nextTick(() => {
+    if (logsContainer.value) {
+      logsContainer.value.scrollTop = 0;
+    }
+  });
 };
-
-const toggleStep = (stepId: string) => {
-  if (searchQuery.value.trim() !== '') return;
-  if (expandedSteps.value.has(stepId)) {
-    expandedSteps.value.delete(stepId);
-  } else {
-    expandedSteps.value.add(stepId);
-  }
-};
-
-const allExpanded = computed(() =>
-  stepGroups.value.length > 0 && stepGroups.value.every((g) => expandedSteps.value.has(g.id))
-);
-
-const toggleExpandAll = () => {
-  if (allExpanded.value) {
-    expandedSteps.value.clear();
-  } else {
-    stepGroups.value.forEach((g) => expandedSteps.value.add(g.id));
-  }
-};
-
-const totalLineCount = computed(() => displayedLogs.value.length);
-const entryCountLabel = computed(() => {
-  const count = totalLineCount.value;
-  const suffix = count === 1 ? 'entry' : 'entries';
-  return fullLogLoaded.value ? `${count} full ${suffix}` : `${count} total ${suffix}`;
-});
-
-const footerStatusLabel = computed(() => {
-  if (fullLogLoaded.value) return 'Full task log loaded';
-  if (isBusy.value) return 'Task is still running';
-  return 'Task finished';
-});
 
 const formattedStatus = computed(() => {
   if (!props.task) return '';
@@ -502,8 +721,6 @@ const formattedStatus = computed(() => {
   return formatStatus(props.task.status || 'Unknown', 'task');
 });
 
-const statusThemeValue = computed(() => statusTheme(props.task?.status || '', 'task'));
-
 const formatTime = (timestamp: string) =>
   new Date(timestamp).toLocaleTimeString(undefined, {
     hour12: false,
@@ -512,8 +729,6 @@ const formatTime = (timestamp: string) =>
     second: '2-digit',
   });
 
-
-
 const formatLevel = (level: TaskProgressEvent['logLevel']) => {
   if (level === 'error') return 'ERROR';
   if (level === 'warning') return 'WARN';
@@ -521,31 +736,16 @@ const formatLevel = (level: TaskProgressEvent['logLevel']) => {
   return 'EVENT';
 };
 
-
-
 const scrollToBottom = () => {
   if (logsContainer.value) {
     logsContainer.value.scrollTop = logsContainer.value.scrollHeight;
   }
 };
 
-watch(logsContainer, (el) => {
-  if (el) {
-    nextTick(() => {
-      scrollToBottom();
-      let attempts = 0;
-      const interval = setInterval(() => {
-        scrollToBottom();
-        if (++attempts >= 10) clearInterval(interval);
-      }, 50);
-    });
-  }
-});
-
 watch(
   () => displayedLogs.value.length,
   async () => {
-    if (!autoScroll.value) return;
+    if (!isBusy.value || !autoScroll.value) return;
     await nextTick();
     scrollToBottom();
   }
