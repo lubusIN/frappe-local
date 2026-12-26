@@ -387,7 +387,7 @@ const rawGroups = computed<Array<{ label: string; items: PaletteItem[] }>>(() =>
       id: 'page:/settings',
       label: 'Settings',
       icon: 'lucide-settings',
-      keywords: 'settings preferences theme appearance dark light memory ssh updates storage terminal',
+      keywords: 'settings preferences memory ssh updates storage terminal',
       action: () => {
         close();
         openSettings();

@@ -4,13 +4,14 @@ import { DEFAULT_SETTINGS, type Settings } from '@frappe-local/shared/domain';
 
 const defaultSettings = (): Settings => ({ ...DEFAULT_SETTINGS });
 
+const form = ref<Settings>(defaultSettings());
+const loading = ref(false);
+const saving = ref(false);
+const error = ref<string | null>(null);
+const configured = ref(false);
+const originalSettings = ref<Settings | null>(null);
+
 export const useSettings = () => {
-  const form = ref<Settings>(defaultSettings());
-  const loading = ref(false);
-  const saving = ref(false);
-  const error = ref<string | null>(null);
-  const configured = ref(false);
-  const originalSettings = ref<Settings | null>(null);
 
   const load = async () => {
     loading.value = true;
