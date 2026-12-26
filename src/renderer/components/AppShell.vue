@@ -154,6 +154,27 @@
               </template>
             </Alert>
 
+            <Dropdown
+              side="top"
+              align="start"
+              :offset="6"
+              :match-trigger-width="!isCollapsed"
+              :options="appearanceOptions"
+            >
+              <template #trigger="{ open }">
+                <SidebarItem
+                  label="Appearance"
+                  icon="lucide-sun-moon"
+                  :active="open"
+                />
+              </template>
+              <template #item-suffix="{ item }">
+                <i
+                  v-if="item.value === currentTheme"
+                  class="lucide-check size-4 text-ink-gray-7"
+                />
+              </template>
+            </Dropdown>
             <SidebarItem
               label="Settings"
               :icon="'lucide-settings'"
@@ -328,7 +349,8 @@
 </template>
 
 <script setup lang="ts">
-import { Alert, Badge, Button, DesktopShell, KeyboardShortcut, ScrollArea, Sidebar, SidebarItem, toast, LoadingIndicator, useKeyboardShortcut } from 'frappe-ui';
+import { Alert, Badge, Button, DesktopShell, Dropdown, KeyboardShortcut, ScrollArea, Sidebar, SidebarItem, toast, LoadingIndicator, useKeyboardShortcut } from 'frappe-ui';
+import type { DropdownOption } from 'frappe-ui';
 import { computed, onMounted, ref, watch } from 'vue';
 import { RouterView, useRoute, useRouter } from 'vue-router';
 import AppLogo from '@frappe-local/renderer/components/ui/AppLogo.vue';
@@ -340,7 +362,7 @@ import SettingsDialog from '@frappe-local/renderer/components/dialogs/SettingsDi
 import SiteWizardDialog from '@frappe-local/renderer/components/dialogs/SiteWizardDialog.vue';
 import TaskLogDialog from '@frappe-local/renderer/components/dialogs/TaskLogDialog.vue';
 import ErrorNotice from '@frappe-local/renderer/components/ui/ErrorNotice.vue';
-import { handledFailureTaskIds, handledSuccessTaskIds, isIpcBridgeAvailable, useFrontDoorStatus, useProgressCenter, useResourceTaskState, useDiagnostics } from '@frappe-local/renderer/composables/system';
+import { handledFailureTaskIds, handledSuccessTaskIds, isIpcBridgeAvailable, useFrontDoorStatus, useProgressCenter, useResourceTaskState, useDiagnostics, useTheme, type ThemeMode } from '@frappe-local/renderer/composables/system';
 import { useAppCatalog, useBenches, useBenchesPolling, useCustomApps, useSites, useSitesPolling } from '@frappe-local/renderer/composables/data';
 import { trackSiteCreationToast, useCommandPalette, useSettingsDialog } from '@frappe-local/renderer/composables/ui';
 import type { BenchListItem, SiteListItem } from '@frappe-local/shared/core';
@@ -374,6 +396,27 @@ const isWinOrLinux = computed(() => {
 });
 const showIpcWarning = computed(() => !isIpcBridgeAvailable());
 const { isOpen: isSettingsOpen, open: openSettings, close: closeSettings } = useSettingsDialog();
+const { theme: currentTheme, setTheme } = useTheme();
+const appearanceOptions = computed<DropdownOption[]>(() => [
+  {
+    label: 'Light',
+    value: 'light',
+    icon: 'lucide-sun',
+    onClick: () => void setTheme('light' as ThemeMode),
+  },
+  {
+    label: 'Dark',
+    value: 'dark',
+    icon: 'lucide-moon',
+    onClick: () => void setTheme('dark' as ThemeMode),
+  },
+  {
+    label: 'System',
+    value: 'system',
+    icon: 'lucide-monitor',
+    onClick: () => void setTheme('system' as ThemeMode),
+  },
+]);
 const { open: openCommandPalette, toggle: toggleCommandPalette } = useCommandPalette();
 const { tasks, activeLogTaskId } = useProgressCenter();
 const { isFrontDoorAvailable } = useFrontDoorStatus();

@@ -81,7 +81,6 @@
 
 <script setup lang="ts">
 import SettingsGeneralTab from '@frappe-local/renderer/components/settings/SettingsGeneralTab.vue';
-import SettingsAppearanceTab from '@frappe-local/renderer/components/settings/SettingsAppearanceTab.vue';
 import SettingsAdvancedTab from '@frappe-local/renderer/components/settings/SettingsAdvancedTab.vue';
 import SettingsUpdatesTab from '@frappe-local/renderer/components/settings/SettingsUpdatesTab.vue';
 import { Button, SettingsContent, SettingsDialog, SettingsNavGroup, SettingsNavItem, SettingsPanel, SettingsSidebar, Spinner, toast } from 'frappe-ui';
@@ -123,13 +122,6 @@ const groups = computed<GroupDefinition[]>(() => [
           refresh,
           pickStoragePath: onPickStoragePath,
         },
-      },
-      {
-        label: 'Appearance',
-        value: 'appearance',
-        icon: 'lucide-palette',
-        component: markRaw(SettingsAppearanceTab),
-        props: { form: form.value },
       },
       {
         label: 'Advanced',
