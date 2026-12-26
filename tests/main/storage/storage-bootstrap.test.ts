@@ -36,7 +36,7 @@ describe('storage bootstrap', () => {
         description: 'ERP for teams',
         source: 'https://github.com/frappe/erpnext',
         version: '15.0.0',
-        category: 'business',
+        category: 'applications',
         compatibility: {
           minimumFrappeVersion: 'version-15',
           
@@ -91,7 +91,7 @@ describe('storage bootstrap', () => {
         description: 'Initial seed',
         source: 'https://github.com/frappe/frappe',
         version: '15.0.0',
-        category: 'core',
+        category: 'other',
         compatibility: {
           
         },
@@ -105,7 +105,7 @@ describe('storage bootstrap', () => {
         description: 'Updated seed',
         source: 'https://github.com/frappe/payments',
         version: '15.1.0',
-        category: 'business',
+        category: 'applications',
         compatibility: {
           
         },
@@ -124,6 +124,51 @@ describe('storage bootstrap', () => {
 
     expect(reseededSnapshot.metadata.appCatalogSeedVersion).toBe(2);
     expect(reseededSnapshot.appCatalog[0]?.id).toBe('payments');
+  });
+
+  it('updates catalog seed automatically when seed content changes without bumping version', async () => {
+    const storageFilePath = await createTemporaryStorageFilePath();
+    const adapter = new JsonStorageAdapter(storageFilePath);
+
+    const initialSeedCatalog: AppCatalogItem[] = [
+      {
+        id: 'erpnext',
+        name: 'ERPNext',
+        description: 'Initial seed',
+        source: 'https://github.com/frappe/erpnext',
+        version: '15.0.0',
+        category: 'other',
+        compatibility: {},
+      },
+    ];
+
+    const updatedSeedCatalog: AppCatalogItem[] = [
+      {
+        id: 'erpnext',
+        name: 'ERPNext',
+        description: 'Initial seed',
+        source: 'https://github.com/frappe/erpnext',
+        version: '15.0.0',
+        category: 'applications',
+        compatibility: {},
+      },
+    ];
+
+    const initialSnapshot = await initializeStorage(adapter, storageFilePath, {
+      appCatalogSeed: initialSeedCatalog,
+      appCatalogSeedVersion: 1,
+    });
+
+    const reseededSnapshot = await initializeStorage(adapter, storageFilePath, {
+      appCatalogSeed: updatedSeedCatalog,
+      appCatalogSeedVersion: 1,
+    });
+
+    expect(reseededSnapshot.metadata.appCatalogSeedVersion).toBe(1);
+    expect(reseededSnapshot.metadata.appCatalogSeedHash).not.toBe(
+      initialSnapshot.metadata.appCatalogSeedHash
+    );
+    expect(reseededSnapshot.appCatalog[0]?.category).toBe('applications');
   });
 
   it('reconciles interrupted lifecycle statuses on startup', async () => {

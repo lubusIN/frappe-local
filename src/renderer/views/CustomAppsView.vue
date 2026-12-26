@@ -13,7 +13,7 @@
           @change="onImportFileSelected"
         >
         <Button
-          variant="outline"
+          variant="ghost"
           :disabled="loading || importing"
           :icon-left="'lucide-upload'"
           @click="triggerImport"
@@ -21,7 +21,7 @@
           Import
         </Button>
         <Button
-          variant="outline"
+          variant="ghost"
           :disabled="loading || customApps.length === 0"
           :icon-left="'lucide-download'"
           @click="onExportApps"
@@ -29,7 +29,7 @@
           Export
         </Button>
         <Button
-          v-if="customApps.length > 0"
+          v-if="hasAnyApps"
           variant="solid"
           :disabled="loading || importing"
           :icon-left="'lucide-plus'"
@@ -41,7 +41,7 @@
     </PageHeader>
 
     <StatePanel
-      v-if="error && customApps.length === 0"
+      v-if="error && !hasAnyApps"
       kind="error"
       title="Unable to load custom apps"
       :body="error"
@@ -50,78 +50,146 @@
     />
 
     <StatePanel
-      v-if="!error && loading && customApps.length === 0"
+      v-if="!error && loading && !hasAnyApps"
       kind="loading"
       title="Loading custom apps"
       body="Fetching your registered custom applications."
     />
 
-    <ResourceListView
-      v-if="!error && customApps.length > 0"
-      :columns="appColumns"
-      :rows="customApps"
-      row-key="id"
-      empty-title="No custom apps"
-      empty-description="No custom apps are available."
+    <div
+      v-if="!error && hasAnyApps"
+      class="mx-auto flex w-full max-w-4xl flex-col gap-5"
     >
-      <template #cell="{ column, row }">
-        <template v-if="column.key === 'name'">
-          <div class="flex min-w-0 items-center gap-3">
-            <div class="flex size-8 items-center justify-center overflow-hidden rounded-4 bg-ink-gray-1 border border-ink-gray-2 text-ink-gray-5 flex-shrink-0">
-              <img
-                v-if="row.icon && !imageErrors[row.id]"
-                :src="row.icon"
-                class="size-full object-contain"
-                @error="imageErrors[row.id] = true"
-              >
-              <div
-                v-else-if="imageErrors[row.id]"
-                class="flex size-full items-center justify-center text-xs font-semibold"
-              >
-                {{ (row.title || row.name).charAt(0).toUpperCase() }}
-              </div>
-              <i
-                v-else
-                class="lucide-package size-4"
+      <div class="flex flex-wrap items-center justify-between gap-2.5">
+        <div class="w-64 max-w-full flex-none">
+          <FormControl
+            v-model="searchQuery"
+            type="text"
+            placeholder="Search custom apps…"
+          >
+            <template #prefix>
+              <span
+                class="lucide-search w-4 text-ink-gray-6"
+                aria-hidden="true"
               />
-            </div>
-            <div class="flex h-full min-w-0 flex-col justify-center gap-0.5 group">
-              <div class="truncate text-sm-medium transition-colors text-ink-gray-9">
-                {{ row.title || row.name }}
-              </div>
-              <div
-                class="truncate text-xs text-ink-gray-5"
-                :title="row.description || 'No description'"
-              >
-                {{ row.description || 'No description' }}
-              </div>
-            </div>
-          </div>
-        </template>
+            </template>
+          </FormControl>
+        </div>
+        <TabButtons
+          v-model="sourceFilter"
+          class="ml-auto shrink-0"
+          :options="sourceFilterOptions"
+        />
+      </div>
 
-        <template v-else-if="column.key === 'source'">
-          <div class="flex min-w-0 flex-col items-start justify-center gap-1">
-            <Badge
-              size="sm"
-              variant="subtle"
-              theme="gray"
-            >
-              {{ row.type === 'github' ? 'GitHub' : 'Local' }}
-            </Badge>
-            <button
-              type="button"
-              class="w-full min-w-0 truncate text-left text-xs text-ink-gray-6 hover:text-ink-gray-9 hover:underline cursor-pointer"
-              :title="row.type === 'github' ? `Open ${toGithubWebUrl(row.source)}` : `Open folder ${row.source}`"
-              @click.stop="onOpenSource(row)"
-            >
-              {{ formatSource(row.source) }}
-            </button>
-          </div>
-        </template>
+      <EmptyState
+        v-if="filteredPendingApps.length === 0 && filteredApps.length === 0"
+        title="No matching apps"
+        description="No custom apps match your current search or filter."
+        icon="lucide-search"
+      >
+        <Button
+          size="sm"
+          variant="subtle"
+          @click="clearFilters"
+        >
+          Clear filters
+        </Button>
+      </EmptyState>
 
-        <template v-else-if="column.key === 'actions'">
+      <div
+        v-else
+        class="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-2"
+      >
+        <div
+          v-for="pending in filteredPendingApps"
+          :key="pending.id"
+          class="flex items-center gap-3.5 rounded-7 p-3 -mx-3 transition-colors hover:bg-surface-gray-1"
+        >
+          <div class="flex size-10 shrink-0 items-center justify-center rounded-6 bg-surface-gray-2 ring-1 ring-outline-gray-2">
+            <span
+              v-if="pending.status === 'extracting'"
+              class="lucide-loader-2 size-4 animate-spin text-ink-gray-6"
+              aria-hidden="true"
+            />
+            <span
+              v-else
+              class="lucide-alert-circle size-4 text-ink-red-7"
+              aria-hidden="true"
+            />
+          </div>
+
+          <div class="flex min-w-0 flex-1 flex-col gap-0.5">
+            <span class="truncate text-sm-medium text-ink-gray-9">
+              {{ pending.title }}
+            </span>
+            <p
+              class="truncate text-xs"
+              :class="pending.status === 'failed' ? 'text-ink-red-7' : 'text-ink-gray-5'"
+              :title="pending.error || pending.description"
+            >
+              {{ pending.status === 'failed' ? (pending.error || 'Failed to fetch app details') : pending.description }}
+            </p>
+          </div>
+
           <div
-            class="flex h-full items-center justify-end"
+            v-if="pending.status === 'failed'"
+            class="flex shrink-0 items-center gap-1"
+            @click.stop
+          >
+            <Tooltip text="Retry">
+              <Button
+                size="sm"
+                variant="outline"
+                @click="retryPending(pending.id)"
+              >
+                Retry
+              </Button>
+            </Tooltip>
+            <Tooltip text="Dismiss">
+              <Button
+                size="sm"
+                variant="ghost"
+                icon="lucide-x"
+                aria-label="Dismiss"
+                @click="dismissPending(pending.id)"
+              />
+            </Tooltip>
+          </div>
+        </div>
+
+        <div
+          v-for="row in filteredApps"
+          :key="row.id"
+          class="group flex cursor-pointer items-center gap-3.5 rounded-7 p-3 -mx-3 transition-colors hover:bg-surface-gray-1"
+          @click="openAppDetails(row)"
+        >
+          <div class="flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-6 bg-surface-gray-2 text-sm-semibold text-ink-gray-6 ring-1 ring-outline-gray-2">
+            <img
+              v-if="row.icon && !imageErrors[row.id]"
+              :src="row.icon"
+              class="size-full object-cover"
+              @error="imageErrors[row.id] = true"
+            >
+            <span v-else>
+              {{ (row.title || row.name).charAt(0).toUpperCase() }}
+            </span>
+          </div>
+
+          <div class="flex min-w-0 flex-1 flex-col gap-0.5">
+            <span class="truncate text-sm-medium text-ink-gray-9 group-hover:underline decoration-outline-gray-4 underline-offset-2">
+              {{ row.title || row.name }}
+            </span>
+            <p
+              class="truncate text-xs text-ink-gray-5"
+              :title="row.description || 'No description'"
+            >
+              {{ row.description || 'No description' }}
+            </p>
+          </div>
+
+          <div
+            class="flex shrink-0 items-center gap-1"
             @click.stop
           >
             <Dropdown
@@ -131,19 +199,20 @@
             >
               <template #default>
                 <Button
-                  size="md"
-                  variant="subtle"
-                  :icon="'lucide-more-horizontal'"
+                  size="sm"
+                  variant="ghost"
+                  icon="lucide-more-horizontal"
+                  aria-label="App actions"
                 />
               </template>
             </Dropdown>
           </div>
-        </template>
-      </template>
-    </ResourceListView>
+        </div>
+      </div>
+    </div>
 
     <EmptyState
-      v-if="!error && !loading && customApps.length === 0"
+      v-if="!error && !loading && !hasAnyApps"
       title="No custom apps found"
       description="Register a custom app from GitHub or a local directory to install it on your benches."
       :icon="'lucide-package'"
@@ -159,7 +228,6 @@
     <AddCustomAppModal
       v-if="showAddModal"
       @close="showAddModal = false"
-      @added="onAppAdded"
     />
 
     <ConfirmationDialog
@@ -176,6 +244,11 @@
       :app-name="usageAppTitle"
       title="App in use"
       :usage="usageData"
+    />
+
+    <AppDetailsDialog
+      v-model:open="detailsDialogOpen"
+      :app="selectedAppDetails"
     />
 
     <Dialog
@@ -241,15 +314,15 @@
 </template>
 
 <script setup lang="ts">
-import { Badge, Button, Dialog, Dropdown, toast, PageHeader } from 'frappe-ui';
+import { Button, Dialog, Dropdown, FormControl, PageHeader, TabButtons, Tooltip, toast } from 'frappe-ui';
 import { toastTask } from '@frappe-local/renderer/composables/ui/toastTask';
 import type { DropdownItem } from 'frappe-ui';
-import { onMounted, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import ConfirmationDialog from '@frappe-local/renderer/components/dialogs/ConfirmationDialog.vue';
 import StatePanel from '@frappe-local/renderer/components/ui/StatePanel.vue';
 import EmptyState from '@frappe-local/renderer/components/ui/EmptyState.vue';
-import ResourceListView from '@frappe-local/renderer/components/ui/ResourceListView.vue';
 import AddCustomAppModal from '@frappe-local/renderer/components/dialogs/AddCustomAppModal.vue';
+import AppDetailsDialog, { type AppDetailsData } from '@frappe-local/renderer/components/dialogs/AppDetailsDialog.vue';
 import AppUsageDialog from '@frappe-local/renderer/components/dialogs/AppUsageDialog.vue';
 
 import { useConfirmAction } from '@frappe-local/renderer/composables/ui';
@@ -271,14 +344,19 @@ const { isEditorInstalled } = useEditorStatus();
 
 const {
   customApps,
+  pendingCustomApps,
   loading,
   error,
   refresh,
   update: updateApp,
   remove: deleteApp,
+  retryPending,
+  dismissPending,
   checkAppUsage,
   openInEditor,
 } = useCustomApps();
+
+const hasAnyApps = computed(() => customApps.value.length > 0 || pendingCustomApps.value.length > 0);
 
 onMounted(() => {
   void refresh(true);
@@ -287,12 +365,46 @@ onMounted(() => {
 const showAddModal = ref(false);
 const imageErrors = ref<Record<string, boolean>>({});
 const refreshingIds = ref<Record<string, boolean>>({});
+const searchQuery = ref('');
+const sourceFilter = ref<'all' | 'github' | 'local'>('all');
 
-const appColumns = [
-  { label: 'App', key: 'name', width: 'minmax(200px, 1fr)' },
-  { label: 'Source', key: 'source', width: 'minmax(180px, 280px)' },
-  { label: '', key: 'actions', width: '48px', align: 'right' },
-] satisfies object[];
+const sourceFilterOptions: Array<{ label: string; value: 'all' | 'github' | 'local' }> = [
+  { label: 'All', value: 'all' },
+  { label: 'GitHub', value: 'github' },
+  { label: 'Local', value: 'local' },
+];
+
+const filteredPendingApps = computed(() => {
+  const q = searchQuery.value.trim().toLowerCase();
+  return pendingCustomApps.value.filter((app) => {
+    if (sourceFilter.value !== 'all' && app.type !== sourceFilter.value) {
+      return false;
+    }
+    if (!q) return true;
+    const title = (app.title || app.name || '').toLowerCase();
+    const source = (app.source || '').toLowerCase();
+    return title.includes(q) || source.includes(q);
+  });
+});
+
+const filteredApps = computed(() => {
+  const q = searchQuery.value.trim().toLowerCase();
+  return customApps.value.filter((app) => {
+    if (sourceFilter.value !== 'all' && app.type !== sourceFilter.value) {
+      return false;
+    }
+    if (!q) return true;
+    const title = (app.title || app.name || '').toLowerCase();
+    const description = (app.description || '').toLowerCase();
+    const source = (app.source || '').toLowerCase();
+    return title.includes(q) || description.includes(q) || source.includes(q);
+  });
+});
+
+const clearFilters = () => {
+  searchQuery.value = '';
+  sourceFilter.value = 'all';
+};
 
 const {
   isOpen: confirmDeleteOpen,
@@ -329,9 +441,9 @@ const onRefreshMetadata = async (app: CustomAppListItem) => {
 
   try {
     toastTask(task, {
-      loading: `Refreshing metadata for ${appLabel}...`,
-      success: `Refreshed metadata for ${appLabel}`,
-      error: `Failed to refresh metadata for ${appLabel}`,
+      loading: `Refreshing ${appLabel}...`,
+      success: `Refreshed ${appLabel}`,
+      error: `Failed to refresh ${appLabel}`,
     });
     await task;
   } catch {
@@ -342,7 +454,13 @@ const onRefreshMetadata = async (app: CustomAppListItem) => {
 };
 
 const getAppActions = (app: CustomAppListItem) => {
-  const actions: DropdownItem[] = [];
+  const actions: DropdownItem[] = [
+    {
+      label: 'Details',
+      icon: 'lucide-info',
+      onClick: () => openAppDetails(app),
+    },
+  ];
 
   if (app.type === 'local') {
     actions.push({
@@ -354,7 +472,7 @@ const getAppActions = (app: CustomAppListItem) => {
   }
 
   actions.push({
-    label: 'Refresh metadata',
+    label: 'Refresh',
     icon: 'lucide-refresh-cw',
     disabled: Boolean(refreshingIds.value[app.id]),
     onClick: () => onRefreshMetadata(app),
@@ -368,6 +486,28 @@ const getAppActions = (app: CustomAppListItem) => {
   });
 
   return actions;
+};
+
+const detailsDialogOpen = ref(false);
+const selectedAppDetails = ref<AppDetailsData | null>(null);
+
+const openAppDetails = (row: CustomAppListItem) => {
+  selectedAppDetails.value = {
+    id: row.id,
+    name: row.title || row.name,
+    slug: row.name,
+    description: row.description,
+    icon: row.icon,
+    source: row.source,
+    type: row.type,
+    branch: row.branch,
+    license: row.license,
+    requiredApps: row.requiredApps,
+    installBranches: row.installBranches,
+    supportedBenchVersions: row.compatibility?.supportedBenchVersions,
+    minimumFrappeVersion: row.compatibility?.minimumFrappeVersion,
+  };
+  detailsDialogOpen.value = true;
 };
 
 const usageDialogOpen = ref(false);
@@ -406,43 +546,6 @@ const onConfirmDelete = async () => {
     await promise;
   } catch {
     // handled by toast
-  }
-};
-
-const onAppAdded = () => {
-  showAddModal.value = false;
-  refresh(true);
-};
-
-const formatSource = (path: string) => {
-  if (!path) return '';
-  return path.replace(/^\/Users\/[^/]+/, '~');
-};
-
-const toGithubWebUrl = (source: string): string => {
-  const trimmed = source.trim().replace(/\/+$/, '');
-  if (trimmed.startsWith('git@github.com:')) {
-    return `https://github.com/${trimmed.slice('git@github.com:'.length).replace(/\.git$/, '')}`;
-  }
-  return trimmed.replace(/\.git$/, '');
-};
-
-const onOpenSource = async (app: CustomAppListItem) => {
-  try {
-    if (app.type === 'github') {
-      const opened = await ipc.openExternal(toGithubWebUrl(app.source));
-      if (!opened) {
-        toast.error('Failed to open GitHub repository.');
-      }
-      return;
-    }
-
-    const opened = await ipc.openCustomAppFolder(app.id);
-    if (!opened) {
-      toast.error('Failed to open local folder.');
-    }
-  } catch {
-    toast.error(app.type === 'github' ? 'Failed to open GitHub repository.' : 'Failed to open local folder.');
   }
 };
 

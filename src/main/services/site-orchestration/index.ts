@@ -7,7 +7,7 @@ import type { AppCatalogItem, Bench, CreateCustomAppInput, CustomAppItem, Site }
 import type { SiteCreateInput } from '@frappe-local/shared/core';
 import { canAttachSiteToBench } from '@frappe-local/shared/domain';
 import { ensureBenchSocketioPort, getRuntimeEnv, getTaskRunner, restartBenchProcesses, type TaskExecutionContext } from '@frappe-local/main/services';
-import { autoAddMissingRequiredApp, fetchBenchApps, resolveAppPlan, resolveBenchBranch } from '../bench-orchestration';
+import { autoAddMissingRequiredApp, fetchBenchApps, findDependentApps, resolveAppPlan, resolveBenchBranch } from '../bench-orchestration';
 
 import { DATABASE_CREDENTIALS, IDLE_TIMEOUT_MS, MAX_WALL_CLOCK_MS, QUICK_IDLE_TIMEOUT_MS, QUICK_MAX_TIMEOUT_MS, TASK_CANCELLABLE_AFTER_MS, MIGRATE_TASK_CANCELLABLE_AFTER_MS } from '@frappe-local/main/constants';
 import { composeBenchArgs, composeBenchSiteArgs, composeExecArgs, getComposeProjectName } from '@frappe-local/main/utils/podman';
@@ -610,6 +610,22 @@ export const orchestrateSiteAppsUpdate = (
 
         const customAppsList = dependencies.customApps?.findAll ? await dependencies.customApps.findAll() : [];
 
+        if (uninstallDelta.length > 0) {
+          const conflicts = await findDependentApps({
+            removingApps: uninstallDelta,
+            remainingApps: targetApps,
+            benchPath: bench.path,
+            appCatalogRepo: dependencies.appCatalog,
+            customAppsList,
+          });
+          if (conflicts.length > 0) {
+            const detail = conflicts
+              .map((c) => `"${c.appName}" is required by ${c.requiredBy.join(', ')}`)
+              .join('; ');
+            throw new Error(`Cannot uninstall app from site ${site.name}: ${detail}. Uninstall the dependent app(s) first.`);
+          }
+        }
+
         const runtimeCmd = getBinaryPath('docker-compose');
         const projectName = getComposeProjectName(site.benchId);
         const runtimeEnv = await getRuntimeEnv();
@@ -627,10 +643,11 @@ export const orchestrateSiteAppsUpdate = (
             installedApps: currentBench.apps ?? [],
             appCatalogRepo: dependencies.appCatalog,
             customAppsList,
-            onMissingRequiredApp: (dep, requiredBy) =>
+            onMissingRequiredApp: (dep, requiredBy, requiredBySource) =>
               autoAddMissingRequiredApp({
                 dep,
                 requiredBy,
+                requiredBySource,
                 benchBranch: resolveBenchBranch(currentBench.frappeVersion),
                 customAppsRepo: dependencies.customApps,
                 customAppsList,

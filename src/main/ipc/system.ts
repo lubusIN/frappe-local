@@ -20,7 +20,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { MIN_PODMAN_MEMORY_MB } from '@frappe-local/shared/domain';
 
-import { createDefaultStorageSnapshot } from '@frappe-local/main/storage';
+import { computeAppCatalogSeedHash, createDefaultStorageSnapshot } from '@frappe-local/main/storage';
 
 import { triggerManualUpdateCheck, triggerUpdateDownload, triggerUpdateInstall } from '@frappe-local/main/updater';
 
@@ -283,7 +283,8 @@ export const registerSystemIpc = (
     await fs.promises.rm(runtimePaths.configPath, { recursive: true, force: true });
     await fs.promises.mkdir(runtimePaths.storagePath, { recursive: true });
 
-    const snapshot = createDefaultStorageSnapshot(getDefaultAppCatalogSeed(), APP_CATALOG_SEED_VERSION);
+    const seed = getDefaultAppCatalogSeed();
+    const snapshot = createDefaultStorageSnapshot(seed, APP_CATALOG_SEED_VERSION, computeAppCatalogSeedHash(seed));
     const storageFilePath = path.join(runtimePaths.storagePath, 'storage.json');
     fs.writeFileSync(storageFilePath, JSON.stringify(snapshot, null, 2), 'utf8');
 

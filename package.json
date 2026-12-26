@@ -8,7 +8,7 @@
   "scripts": {
     "start": "vite",
     "build": "npm run typecheck && vite build",
-    "release": "npm run build && electron-builder --publish never",
+    "release": "npm run sync:catalog && npm run build && electron-builder --publish never",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && node scripts/typecheck-renderer.js",

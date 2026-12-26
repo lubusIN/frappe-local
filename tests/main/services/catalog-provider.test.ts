@@ -33,7 +33,7 @@ describe('catalog provider normalization', () => {
     expect(normalized.installBranches?.['version-16']).toBe('version-16');
     expect(normalized.requiredApps).toEqual(['frappe']);
     expect(normalized.compatibility.supportedBenchVersions).toEqual(['version-16', 'develop']);
-    expect(normalized.category).toBe('business');
+    expect(normalized.category).toBe('applications');
     expect(normalized.version).toBe('latest');
   });
 
@@ -136,7 +136,7 @@ describe('fetchBreweryCatalog and syncAppCatalogFromBrewery', () => {
         description: 'Desc',
         source: 'https://github.com/test/app',
         version: 'latest',
-        category: 'tools' as const,
+        category: 'utilities' as const,
         categories: [],
         icon: 'https://example.com/icon.png',
         compatibility: {},

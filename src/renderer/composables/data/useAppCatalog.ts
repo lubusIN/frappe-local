@@ -18,9 +18,65 @@ export interface ResolvedAppInfo {
   icon?: string;
   source?: string;
   type?: string;
+  verified?: boolean;
+  license?: string;
+  stars?: number;
+  version?: string;
+  website?: string;
+  documentation?: string;
+  categories?: string[];
+  requiredApps?: string[];
+  installBranches?: Record<string, string>;
+  latestByBranch?: Record<string, { version: string; commit: string }>;
+  compatibility?: {
+    minimumFrappeVersion?: string;
+    maximumFrappeVersion?: string;
+    supportedBenchVersions?: string[];
+    frappeCoreByBranch?: Record<string, string>;
+  };
   sourceBadgeLabel?: string;
   sourceBadgeTheme?: 'blue' | 'amber' | 'gray';
 }
+
+const normalizeDepSlug = (value: string): string => {
+  const trimmed = value.trim().toLowerCase().replace(/\/+$/, '').replace(/\.git$/i, '');
+  if (trimmed.includes('/') || trimmed.includes(':')) {
+    const parts = trimmed.split(/[/:]/).filter(Boolean);
+    return parts[parts.length - 1] || trimmed;
+  }
+  return trimmed;
+};
+
+export const findAppDependents = (
+  targetAppId: string,
+  installedAppIds: readonly string[],
+  getAppInfo: (appId: string) => ResolvedAppInfo
+): string[] => {
+  const targetInfo = getAppInfo(targetAppId);
+  const targetSlugs = new Set(
+    [targetAppId, targetInfo.id, targetInfo.name, targetInfo.slug]
+      .filter((value): value is string => Boolean(value && value.trim()))
+      .map(normalizeDepSlug)
+  );
+  if (targetSlugs.has('frappe')) return [];
+
+  const dependents: string[] = [];
+  for (const appId of installedAppIds) {
+    if (appId === targetAppId || normalizeDepSlug(appId) === 'frappe') continue;
+    const info = getAppInfo(appId);
+    const infoSlugs = [appId, info.id, info.name, info.slug]
+      .filter((value): value is string => Boolean(value && value.trim()))
+      .map(normalizeDepSlug);
+    if (infoSlugs.some((slug) => targetSlugs.has(slug))) continue;
+
+    const required = (info.requiredApps ?? []).map(normalizeDepSlug);
+    if (required.some((dep) => targetSlugs.has(dep))) {
+      dependents.push(info.title || info.name || appId);
+    }
+  }
+
+  return Array.from(new Set(dependents));
+};
 
 export const getAppPresentationMeta = (type?: string) => {
   if (type === 'github') return { sourceBadgeLabel: 'GitHub', sourceBadgeTheme: 'blue' as const };

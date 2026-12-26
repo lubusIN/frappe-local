@@ -179,6 +179,12 @@
       @cancel="onCancelDeactivateSiteApp"
       @confirm="onConfirmDeactivateSiteApp"
     />
+    <AppUsageDialog
+      v-model:open="usageDialogOpen"
+      :app-name="usageAppTitle"
+      title="App in use"
+      :usage="usageData"
+    />
   </div>
 </template>
 
@@ -196,7 +202,8 @@ import SiteAppsTab from '@frappe-local/renderer/components/sites/SiteAppsTab.vue
 import SiteWizardDialog from '@frappe-local/renderer/components/dialogs/SiteWizardDialog.vue';
 import { useIpc, useProgressCenter, useResourceTaskState, runAndWaitForTask } from '@frappe-local/renderer/composables/system';
 import { toastTask } from '@frappe-local/renderer/composables/ui/toastTask';
-import { useAppCatalog, useBenches, useSites } from '@frappe-local/renderer/composables/data';
+import AppUsageDialog from '@frappe-local/renderer/components/dialogs/AppUsageDialog.vue';
+import { findAppDependents, useAppCatalog, useBenches, useSites } from '@frappe-local/renderer/composables/data';
 
 import type { SiteListItem } from '@frappe-local/shared/core';
 
@@ -472,7 +479,10 @@ const siteAppsWarningMessage = computed(() => {
 
 const canActivateSelectedSiteApps = computed(() => siteAppsWarningMessage.value === null);
 
-const { getAppTitle } = useAppCatalog();
+const { getAppInfo, getAppTitle } = useAppCatalog();
+const usageDialogOpen = ref(false);
+const usageAppTitle = ref('');
+const usageData = ref<{ benches: string[]; sites: string[]; apps?: string[] }>({ benches: [], sites: [], apps: [] });
 
 const removeSiteAppConfirmOpen = ref(false);
 const pendingRemoveSiteAppId = ref<string | null>(null);
@@ -537,8 +547,17 @@ const onRequestDeactivateSiteApp = (appId: string) => {
   const site = selectedSiteForApps.value;
   if (!site) return;
 
+  const appTitle = getAppTitle(appId);
+  const dependentApps = findAppDependents(appId, site.apps || [], getAppInfo);
+  if (dependentApps.length > 0) {
+    usageAppTitle.value = appTitle;
+    usageData.value = { benches: [], sites: [], apps: dependentApps };
+    usageDialogOpen.value = true;
+    return;
+  }
+
   pendingRemoveSiteAppId.value = appId;
-  pendingRemoveSiteAppName.value = getAppTitle(appId);
+  pendingRemoveSiteAppName.value = appTitle;
   removeSiteAppConfirmOpen.value = true;
 };
 

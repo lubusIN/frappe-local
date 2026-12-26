@@ -257,7 +257,7 @@ import BenchOverviewTab from '@frappe-local/renderer/components/benches/BenchOve
 import BenchAppsTab from '@frappe-local/renderer/components/benches/BenchAppsTab.vue';
 import { useConfirmAction, usePersistedBoolean, usePersistedSelection, trackSiteCreationToast } from '@frappe-local/renderer/composables/ui';
 import { useIpc, useProgressCenter, useResourceTaskState, runAndWaitForTask, useEditorStatus, useDiagnostics } from '@frappe-local/renderer/composables/system';
-import { useAppCatalog, useBenches, useSites } from '@frappe-local/renderer/composables/data';
+import { findAppDependents, useAppCatalog, useBenches, useSites } from '@frappe-local/renderer/composables/data';
 import { countBenchUpdates, type AppUpdateSourceInfo } from '@frappe-local/renderer/utils/catalog/app-updates';
 import { useAppHealth } from '@frappe-local/renderer/composables/system/useAppHealth';
 import BenchWizardDialog from '@frappe-local/renderer/components/dialogs/BenchWizardDialog.vue';
@@ -343,7 +343,7 @@ const pendingRemoveBenchAppName = ref('');
 
 const usageDialogOpen = ref(false);
 const usageAppTitle = ref('');
-const usageData = ref({ benches: [] as string[], sites: [] as string[] });
+const usageData = ref<{ benches: string[]; sites: string[]; apps?: string[] }>({ benches: [], sites: [], apps: [] });
 
 const selectedBenchId = usePersistedSelection('frappeLocal:selectedBenchId');
 const showList = usePersistedBoolean('frappeLocal:benchesShowList', true);
@@ -499,10 +499,11 @@ const onRequestRemoveBenchApp = async (appId: string) => {
   if (info.title && !identifiers.includes(info.title)) identifiers.push(info.title);
 
   try {
+    const dependentApps = findAppDependents(appId, bench.apps || [], getAppInfo);
     const usage = await checkAppUsage(bench.id, identifiers);
-    if (usage.inUse) {
+    if (usage.inUse || dependentApps.length > 0) {
       usageAppTitle.value = appTitle;
-      usageData.value = { benches: usage.benches, sites: usage.sites };
+      usageData.value = { benches: usage.benches, sites: usage.sites, apps: dependentApps };
       usageDialogOpen.value = true;
       return;
     }

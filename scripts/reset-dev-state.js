@@ -18,7 +18,7 @@ const storagePath = path.join(appSupportPath, 'storage');
 const configPath = path.join(appSupportPath, 'config');
 const benchesPath = path.join(appSupportPath, 'benches');
 const storageFilePath = path.join(storagePath, 'storage.json');
-const APP_CATALOG_SEED_VERSION = 13;
+const APP_CATALOG_SEED_VERSION = 16;
 const FRAPPE_LOCAL_MACHINE_NAME = 'frappe-local';
 
 const __filename = fileURLToPath(import.meta.url);

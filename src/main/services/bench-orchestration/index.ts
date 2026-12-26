@@ -13,7 +13,8 @@ export {
   restartBenchProcesses
 } from './utils';
 
-export { autoAddMissingRequiredApp, fetchBenchApps, findExistingAppFolder, orchestrateBenchAppChanges, readDiskRequiredApps, resolveRequiredAppsOrder } from './apps';
+export { autoAddMissingRequiredApp, fetchBenchApps, findDependentApps, findExistingAppFolder, orchestrateBenchAppChanges, readDiskRequiredApps, resolveRequiredAppsOrder } from './apps';
+export type { AppDependencyConflict } from './apps';
 export { readDiskFrappeCoreConstraint, resolveAppPlan, type AppPlanResult } from './app-plan';
 export { orchestrateBenchUpdate } from './update';
 export { orchestrateBenchCreation } from './creation';

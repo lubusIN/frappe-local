@@ -22,15 +22,31 @@ import {
   ensureBenchSocketioPort
 } from './utils';
 
-const inferRequiredAppRepoUrl = (dep: string): string => {
+const extractGithubOwner = (source?: string): string | null => {
+  if (!source) return null;
+  const trimmed = source.trim().replace(/\/+$/, '').replace(/\.git$/i, '');
+  const httpsMatch = trimmed.match(/^https?:\/\/github\.com\/([^/]+)\/[^/]+$/i);
+  if (httpsMatch?.[1]) return httpsMatch[1];
+  const sshMatch = trimmed.match(/^git@github\.com:([^/]+)\/[^/]+$/i);
+  if (sshMatch?.[1]) return sshMatch[1];
+  return null;
+};
+
+const inferRequiredAppRepoUrls = (dep: string, requiredBySource?: string): string[] => {
   const trimmed = dep.trim();
   if (/^https?:\/\//i.test(trimmed) || /^git@/i.test(trimmed)) {
-    return trimmed;
+    return [trimmed];
   }
   if (/^[a-z\d_.-]+\/[a-z\d_.-]+$/i.test(trimmed)) {
-    return `https://github.com/${trimmed.replace(/\.git$/i, '')}`;
+    return [`https://github.com/${trimmed.replace(/\.git$/i, '')}`];
   }
-  return `https://github.com/frappe/${trimmed}`;
+  const urls: string[] = [];
+  const owner = extractGithubOwner(requiredBySource);
+  if (owner && owner.toLowerCase() !== 'frappe') {
+    urls.push(`https://github.com/${owner}/${trimmed}`);
+  }
+  urls.push(`https://github.com/frappe/${trimmed}`);
+  return urls;
 };
 
 export const readDiskRequiredApps = (benchPath: string | undefined, appSlug: string): string[] => {
@@ -66,13 +82,27 @@ const normalizeRequiredAppSlug = (dep: string): string => {
   return trimmed.toLowerCase();
 };
 
+const findCustomAppByIdOrName = (
+  customAppsList: readonly CustomAppItem[],
+  idOrName: string
+): CustomAppItem | undefined => {
+  const normalized = idOrName.trim().toLowerCase();
+  const slug = normalizeRequiredAppSlug(idOrName);
+  return customAppsList.find(
+    (candidate) =>
+      candidate.id.toLowerCase() === normalized ||
+      candidate.name.toLowerCase() === normalized ||
+      candidate.name.toLowerCase() === slug
+  );
+};
+
 export const resolveRequiredAppsOrder = async (options: {
   requestedApps: readonly string[];
   installedApps?: readonly string[];
   benchPath?: string;
   appCatalogRepo?: { findById?: (id: string) => Promise<AppCatalogItem | null> };
   customAppsList: readonly CustomAppItem[];
-  onMissingRequiredApp?: (dep: string, requiredBy: string) => Promise<CustomAppItem | null>;
+  onMissingRequiredApp?: (dep: string, requiredBy: string, requiredBySource?: string) => Promise<CustomAppItem | null>;
 }): Promise<string[]> => {
   const { requestedApps, installedApps = [], benchPath, appCatalogRepo, customAppsList, onMissingRequiredApp } = options;
 
@@ -86,30 +116,19 @@ export const resolveRequiredAppsOrder = async (options: {
   const visited = new Set<string>();
   const visiting = new Set<string>();
 
-  const findCustomApp = (idOrName: string): CustomAppItem | undefined => {
-    const normalized = idOrName.trim().toLowerCase();
-    const slug = normalizeRequiredAppSlug(idOrName);
-    return mutableCustomApps.find(
-      (candidate) =>
-        candidate.id.toLowerCase() === normalized ||
-        candidate.name.toLowerCase() === normalized ||
-        candidate.name.toLowerCase() === slug
-    );
-  };
-
-  const visit = async (appId: string, requiredBy?: string): Promise<void> => {
+  const visit = async (appId: string, requiredBy?: string, requiredBySource?: string): Promise<void> => {
     const normalized = normalizeRequiredAppSlug(appId);
     if (!normalized || normalized === 'frappe' || visited.has(normalized) || visiting.has(normalized)) {
       return;
     }
 
-    let customApp = findCustomApp(appId);
+    let customApp = findCustomAppByIdOrName(mutableCustomApps, appId);
     const catalogItem = !customApp && appCatalogRepo?.findById
       ? (await appCatalogRepo.findById(appId)) ?? (normalized !== appId.trim().toLowerCase() ? await appCatalogRepo.findById(normalized) : null)
       : null;
 
     if (requiredBy && !customApp && !catalogItem && onMissingRequiredApp) {
-      const added = await onMissingRequiredApp(appId, requiredBy);
+      const added = await onMissingRequiredApp(appId, requiredBy, requiredBySource);
       if (added) {
         mutableCustomApps.push(added);
         customApp = added;
@@ -132,11 +151,12 @@ export const resolveRequiredAppsOrder = async (options: {
     const storedRequired = customApp?.requiredApps ?? catalogItem?.requiredApps ?? [];
     const diskRequired = readDiskRequiredApps(benchPath, customApp?.name ?? catalogItem?.id ?? normalized);
     const requiredApps = Array.from(new Set([...storedRequired, ...diskRequired]));
+    const parentSource = customApp?.source ?? catalogItem?.source;
     for (const dep of requiredApps) {
       const depNormalized = normalizeRequiredAppSlug(dep);
       if (!depNormalized || depNormalized === 'frappe') continue;
       if (installedSet.has(depNormalized)) continue;
-      await visit(dep, customApp?.name ?? catalogItem?.id ?? appId);
+      await visit(dep, customApp?.name ?? catalogItem?.id ?? appId, parentSource);
     }
 
     visiting.delete(normalized);
@@ -158,6 +178,78 @@ export const resolveRequiredAppsOrder = async (options: {
   }
 
   return ordered;
+};
+
+export type AppDependencyConflict = {
+  readonly appId: string;
+  readonly appName: string;
+  readonly requiredBy: string[];
+};
+
+export const findDependentApps = async (options: {
+  removingApps: readonly string[];
+  remainingApps: readonly string[];
+  benchPath?: string;
+  appCatalogRepo?: { findById?: (id: string) => Promise<AppCatalogItem | null> };
+  customAppsList: readonly CustomAppItem[];
+}): Promise<AppDependencyConflict[]> => {
+  const { removingApps, remainingApps, benchPath, appCatalogRepo, customAppsList } = options;
+  if (removingApps.length === 0 || remainingApps.length === 0) {
+    return [];
+  }
+
+  const resolveSlugAndLabel = async (appId: string): Promise<{ slug: string; label: string; storedRequired: string[] }> => {
+    const customApp = findCustomAppByIdOrName(customAppsList, appId);
+    if (customApp) {
+      return {
+        slug: normalizeRequiredAppSlug(customApp.name),
+        label: customApp.title || customApp.name,
+        storedRequired: customApp.requiredApps ?? [],
+      };
+    }
+    const normalized = normalizeRequiredAppSlug(appId);
+    const catalogItem = appCatalogRepo?.findById
+      ? (await appCatalogRepo.findById(appId)) ?? (normalized !== appId.trim().toLowerCase() ? await appCatalogRepo.findById(normalized) : null)
+      : null;
+    return {
+      slug: normalizeRequiredAppSlug(catalogItem?.id ?? appId),
+      label: catalogItem?.name ?? appId,
+      storedRequired: catalogItem?.requiredApps ?? [],
+    };
+  };
+
+  const remainingDeps: Array<{ slug: string; label: string; deps: Set<string> }> = [];
+  for (const app of remainingApps) {
+    if (normalizeRequiredAppSlug(app) === 'frappe') continue;
+    const resolved = await resolveSlugAndLabel(app);
+    const diskRequired = readDiskRequiredApps(benchPath, resolved.slug);
+    const deps = new Set(
+      [...resolved.storedRequired, ...diskRequired]
+        .map(normalizeRequiredAppSlug)
+        .filter((dep) => dep && dep !== 'frappe' && dep !== resolved.slug)
+    );
+    if (deps.size > 0) {
+      remainingDeps.push({ slug: resolved.slug, label: resolved.label, deps });
+    }
+  }
+
+  const conflicts: AppDependencyConflict[] = [];
+  for (const target of removingApps) {
+    const resolved = await resolveSlugAndLabel(target);
+    if (resolved.slug === 'frappe') continue;
+    const requiredBy = remainingDeps
+      .filter((entry) => entry.deps.has(resolved.slug))
+      .map((entry) => entry.label);
+    if (requiredBy.length > 0) {
+      conflicts.push({
+        appId: target,
+        appName: resolved.label,
+        requiredBy: Array.from(new Set(requiredBy)),
+      });
+    }
+  }
+
+  return conflicts;
 };
 
 const readBenchInstalledFrappeVersion = (benchPath: string, fallback: string): string =>
@@ -193,73 +285,77 @@ export const findExistingAppFolder = (benchPath: string, appSlug: string, source
 export const autoAddMissingRequiredApp = async (options: {
   dep: string;
   requiredBy: string;
+  requiredBySource?: string;
   benchBranch?: string;
   customAppsRepo?: { create?: (input: CreateCustomAppInput) => Promise<CustomAppItem> };
   customAppsList: CustomAppItem[];
   onLog?: (level: 'info' | 'warning', message: string) => void;
 }): Promise<CustomAppItem | null> => {
-  const { dep, requiredBy, benchBranch, customAppsRepo, customAppsList, onLog } = options;
+  const { dep, requiredBy, requiredBySource, benchBranch, customAppsRepo, customAppsList, onLog } = options;
   if (!customAppsRepo?.create) return null;
 
-  const repoUrl = inferRequiredAppRepoUrl(dep);
-  onLog?.(
-    'info',
-    `Required app "${dep}" (needed by "${requiredBy}") not found in catalog or My Apps. Attempting to add from ${repoUrl}...`,
-  );
-  try {
-    let preferredBranch: string | undefined;
-    if (benchBranch) {
-      try {
-        const remoteBranches = await getRemoteBranches(repoUrl, bundledGitRunner);
-        if (remoteBranches.includes(benchBranch)) {
-          preferredBranch = benchBranch;
-        }
-      } catch {
-        // Non-fatal: fall back to extracted branch metadata
-      }
-    }
-
-    const metadata = await extractGithubAppMetadata(repoUrl);
-    const existing = customAppsList.find(
-      (c) => c.name.toLowerCase() === metadata.name.toLowerCase()
-    );
-    if (existing) {
-      onLog?.('info', `Required app "${existing.title || existing.name}" already exists in My Apps.`);
-      return existing;
-    }
-
-    const installBranches = {
-      ...(metadata.installBranches ?? {}),
-      ...(preferredBranch && !metadata.installBranches?.[preferredBranch]
-        ? { [preferredBranch]: preferredBranch }
-        : {}),
-    };
-    const branch = preferredBranch ?? metadata.branch;
-
-    const created = await customAppsRepo.create({
-      name: metadata.name,
-      title: metadata.title,
-      description: metadata.description || '',
-      type: 'github',
-      source: repoUrl,
-      branch,
-      license: metadata.license,
-      requiredApps: metadata.requiredApps,
-      installBranches: Object.keys(installBranches).length > 0 ? installBranches : undefined,
-      releases: metadata.releases,
-      compatibility: metadata.compatibility,
-      icon: metadata.icon,
-    });
-    customAppsList.push(created);
-    onLog?.('info', `Added required app "${created.title || created.name}" (${branch ?? 'default'}) to My Apps.`);
-    return created;
-  } catch (err) {
+  const candidateUrls = inferRequiredAppRepoUrls(dep, requiredBySource);
+  for (const repoUrl of candidateUrls) {
     onLog?.(
-      'warning',
-      `Could not automatically add required app "${dep}" from ${repoUrl}: ${errorMessage(err)}`,
+      'info',
+      `Required app "${dep}" (needed by "${requiredBy}") not found in catalog or My Apps. Attempting to add from ${repoUrl}...`,
     );
-    return null;
+    try {
+      let preferredBranch: string | undefined;
+      if (benchBranch) {
+        try {
+          const remoteBranches = await getRemoteBranches(repoUrl, bundledGitRunner);
+          if (remoteBranches.includes(benchBranch)) {
+            preferredBranch = benchBranch;
+          }
+        } catch {
+          // Non-fatal: fall back to extracted branch metadata
+        }
+      }
+
+      const metadata = await extractGithubAppMetadata(repoUrl);
+      const existing = customAppsList.find(
+        (c) => c.name.toLowerCase() === metadata.name.toLowerCase()
+      );
+      if (existing) {
+        onLog?.('info', `Required app "${existing.title || existing.name}" already exists in My Apps.`);
+        return existing;
+      }
+
+      const installBranches = {
+        ...(metadata.installBranches ?? {}),
+        ...(preferredBranch && !metadata.installBranches?.[preferredBranch]
+          ? { [preferredBranch]: preferredBranch }
+          : {}),
+      };
+      const branch = preferredBranch ?? metadata.branch;
+
+      const created = await customAppsRepo.create({
+        name: metadata.name,
+        title: metadata.title,
+        description: metadata.description || '',
+        type: 'github',
+        source: repoUrl,
+        branch,
+        license: metadata.license,
+        requiredApps: metadata.requiredApps,
+        installBranches: Object.keys(installBranches).length > 0 ? installBranches : undefined,
+        releases: metadata.releases,
+        compatibility: metadata.compatibility,
+        icon: metadata.icon,
+      });
+      customAppsList.push(created);
+      onLog?.('info', `Added required app "${created.title || created.name}" (${branch ?? 'default'}) to My Apps.`);
+      return created;
+    } catch (err) {
+      onLog?.(
+        'warning',
+        `Could not automatically add required app "${dep}" from ${repoUrl}: ${errorMessage(err)}`,
+      );
+    }
   }
+
+  return null;
 };
 
 export const fetchBenchApps = async (
@@ -316,10 +412,11 @@ export const fetchBenchApps = async (
     appCatalogRepo,
     customAppsList,
     onMissingRequiredApp: customAppsRepo?.create
-      ? (dep, requiredBy) =>
+      ? (dep, requiredBy, requiredBySource) =>
           autoAddMissingRequiredApp({
             dep,
             requiredBy,
+            requiredBySource,
             benchBranch,
             customAppsRepo,
             customAppsList,
@@ -583,10 +680,11 @@ export const fetchBenchApps = async (
         appCatalogRepo,
         customAppsList,
         onMissingRequiredApp: customAppsRepo?.create
-          ? (dep, requiredBy) =>
+          ? (dep, requiredBy, requiredBySource) =>
               autoAddMissingRequiredApp({
                 dep,
                 requiredBy: requiredBy || appSlug,
+                requiredBySource,
                 benchBranch,
                 customAppsRepo,
                 customAppsList,
@@ -766,6 +864,23 @@ export const orchestrateBenchAppChanges = (
       try {
         if (bench.status !== 'running') {
           throw new Error(`Bench ${bench.name} must be running before installed apps can be changed.`);
+        }
+
+        if (delta.remove.length > 0) {
+          const customAppsList = customAppsRepo?.findAll ? await customAppsRepo.findAll() : [];
+          const conflicts = await findDependentApps({
+            removingApps: delta.remove,
+            remainingApps: nextApps,
+            benchPath: bench.path,
+            appCatalogRepo,
+            customAppsList,
+          });
+          if (conflicts.length > 0) {
+            const detail = conflicts
+              .map((c) => `"${c.appName}" is required by ${c.requiredBy.join(', ')}`)
+              .join('; ');
+            throw new Error(`Cannot remove app from bench ${bench.name}: ${detail}. Remove the dependent app(s) first.`);
+          }
         }
 
         context.startStep('runtime', 'Checking podman status');

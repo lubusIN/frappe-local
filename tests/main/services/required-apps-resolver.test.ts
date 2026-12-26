@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { resolveRequiredAppsOrder } from '../../../src/main/services/bench-orchestration/apps';
+import { findDependentApps, resolveRequiredAppsOrder } from '../../../src/main/services/bench-orchestration/apps';
 import type { AppCatalogItem, CustomAppItem } from '@frappe-local/shared/domain';
 
 const makeCatalogItem = (id: string, requiredApps?: string[]): AppCatalogItem => ({
@@ -8,7 +8,7 @@ const makeCatalogItem = (id: string, requiredApps?: string[]): AppCatalogItem =>
   description: '',
   source: `https://github.com/frappe/${id}`,
   version: 'latest',
-  category: 'business',
+  category: 'applications',
   requiredApps,
   compatibility: {},
 });
@@ -163,5 +163,83 @@ describe('resolveRequiredAppsOrder', () => {
     });
     expect(whenInCustomApps).toEqual(['custom-payments-id', 'lms']);
     expect(autoAddCalls).toBe(0);
+  });
+});
+
+describe('findDependentApps', () => {
+  it('blocks removing an app required by a remaining catalog app', async () => {
+    const catalog: Record<string, AppCatalogItem> = {
+      erpnext: makeCatalogItem('erpnext', ['frappe']),
+      hrms: { ...makeCatalogItem('hrms', ['frappe', 'erpnext']), name: 'HRMS' },
+    };
+
+    const conflicts = await findDependentApps({
+      removingApps: ['erpnext'],
+      remainingApps: ['frappe', 'hrms'],
+      appCatalogRepo: { findById: async (id) => catalog[id] ?? null },
+      customAppsList: [],
+    });
+
+    expect(conflicts).toEqual([
+      { appId: 'erpnext', appName: 'erpnext', requiredBy: ['HRMS'] },
+    ]);
+  });
+
+  it('blocks removing an app required by a remaining custom app', async () => {
+    const catalog: Record<string, AppCatalogItem> = {
+      erpnext: { ...makeCatalogItem('erpnext', ['frappe']), name: 'ERPNext' },
+    };
+    const customApps = [
+      { ...makeCustomApp('custom-1', 'my_app', ['frappe', 'erpnext']), title: 'My App' },
+    ];
+
+    const conflicts = await findDependentApps({
+      removingApps: ['erpnext'],
+      remainingApps: ['frappe', 'custom-1'],
+      appCatalogRepo: { findById: async (id) => catalog[id] ?? null },
+      customAppsList: customApps,
+    });
+
+    expect(conflicts).toEqual([
+      { appId: 'erpnext', appName: 'ERPNext', requiredBy: ['My App'] },
+    ]);
+  });
+
+  it('allows removing both dependency and dependent together', async () => {
+    const catalog: Record<string, AppCatalogItem> = {
+      erpnext: makeCatalogItem('erpnext', ['frappe']),
+      hrms: makeCatalogItem('hrms', ['frappe', 'erpnext']),
+    };
+
+    const conflicts = await findDependentApps({
+      removingApps: ['erpnext', 'hrms'],
+      remainingApps: ['frappe'],
+      appCatalogRepo: { findById: async (id) => catalog[id] ?? null },
+      customAppsList: [],
+    });
+
+    expect(conflicts).toEqual([]);
+  });
+});
+
+describe('requiredBySource forwarding', () => {
+  it('passes parent app source URL to onMissingRequiredApp', async () => {
+    const customApps = [
+      makeCustomApp('buzz-id', 'buzz', ['frappe', 'bwh_payments']),
+    ];
+    let receivedSource: string | undefined;
+
+    await resolveRequiredAppsOrder({
+      requestedApps: ['buzz-id'],
+      installedApps: [],
+      appCatalogRepo: { findById: async () => null },
+      customAppsList: customApps,
+      onMissingRequiredApp: async (dep, _requiredBy, requiredBySource) => {
+        receivedSource = requiredBySource;
+        return makeCustomApp('bwh-payments-id', dep, ['frappe']);
+      },
+    });
+
+    expect(receivedSource).toBe('https://github.com/example/buzz');
   });
 });

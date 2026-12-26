@@ -1,6 +1,6 @@
 <template>
   <ScrollArea class="h-full">
-    <div class="space-y-6 px-6 py-5 w-full">
+    <div class="mx-auto w-full max-w-4xl space-y-6 px-6 py-5">
       <div class="flex flex-col gap-4">
         <div
           v-if="warningMessage"

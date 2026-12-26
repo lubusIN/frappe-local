@@ -12,7 +12,7 @@ const catalogItems: AppCatalogItem[] = [
     description: 'Core framework',
     source: 'https://github.com/frappe/frappe',
     version: '15.0.0',
-    category: 'core',
+    category: 'other',
     compatibility: {},
   },
   {
@@ -21,7 +21,7 @@ const catalogItems: AppCatalogItem[] = [
     description: 'ERP platform',
     source: 'https://github.com/frappe/erpnext',
     version: '15.0.0',
-    category: 'business',
+    category: 'applications',
     compatibility: {},
   },
 ];
