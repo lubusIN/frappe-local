@@ -11,5 +11,8 @@
     "src/main/**/*.ts",
     "src/main/preload.ts",
     "tests/**/*.ts"
+  ],
+  "exclude": [
+    "tests/renderer/**/*.ts"
   ]
 }
