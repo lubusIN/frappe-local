@@ -167,20 +167,31 @@ function downloadFile(url, targetPath) {
   });
 }
 
+function getTarCommand() {
+  if (platform === 'win32') {
+    // Prefer Windows' built-in bsdtar so Git Bash's GNU tar doesn't treat "D:\..." as a remote host.
+    const systemTar = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe');
+    if (fs.existsSync(systemTar)) {
+      return quoteShell(systemTar);
+    }
+  }
+  return 'tar';
+}
+
 function extractZip(zipPath, targetDir) {
   console.log(`Extracting ${zipPath} ...`);
   // Simple extraction using open source zip utility natively available
   if (platform === 'darwin' || platform === 'linux') {
     execSync(`unzip -o ${quoteShell(zipPath)} -d ${quoteShell(targetDir)}`);
   } else if (platform === 'win32') {
-    execSync(`tar -xf ${quoteShell(zipPath)} -C ${quoteShell(targetDir)}`);
+    execSync(`${getTarCommand()} -xf ${quoteShell(zipPath)} -C ${quoteShell(targetDir)}`);
   }
 }
 
 function extractArchive(archivePath, targetDir) {
   if (archivePath.endsWith('.tar.gz')) {
     console.log(`Extracting ${archivePath} ...`);
-    execSync(`tar -xzf ${quoteShell(archivePath)} -C ${quoteShell(targetDir)}`);
+    execSync(`${getTarCommand()} -xzf ${quoteShell(archivePath)} -C ${quoteShell(targetDir)}`);
     return;
   }
 
