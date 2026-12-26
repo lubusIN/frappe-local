@@ -30,7 +30,7 @@ const checkNetworkConnectivity = async (): Promise<DiagnosticsCheckResult> => {
       type: 'runtime-health',
       status: 'passed',
       title,
-      description: 'System is connected to the internet. Internet access is required for downloading app templates and syncing the app catalog.',
+      description: 'Online for template downloads and catalog sync.',
       timestamp: new Date().toISOString(),
     };
   } catch {
@@ -38,8 +38,8 @@ const checkNetworkConnectivity = async (): Promise<DiagnosticsCheckResult> => {
       type: 'runtime-health',
       status: 'warning',
       title,
-      description: 'System appears to be offline',
-      remediation: 'Check your internet connection. Some features like template updates and catalog syncing will be unavailable.',
+      description: 'Offline. Downloads and catalog sync may fail.',
+      remediation: 'Check your internet connection.',
       timestamp: new Date().toISOString(),
     };
   }
@@ -63,7 +63,7 @@ const checkPathWritability = async (targetPath: string): Promise<DiagnosticsChec
       type: 'path-writability',
       status: 'passed',
       title,
-      description: `Successfully verified write access to ${targetPath}. Frappe Local needs this to store bench templates and site metadata.`,
+      description: `Writable: ${targetPath}`,
       timestamp: new Date().toISOString(),
     };
   } catch (error) {
@@ -72,8 +72,8 @@ const checkPathWritability = async (targetPath: string): Promise<DiagnosticsChec
       type: 'path-writability',
       status: 'failed',
       title,
-      description: `Failed to write to ${targetPath}`,
-      remediation: `Ensure the directory is writable and has sufficient disk space. Error: ${message}`,
+      description: `Not writable: ${targetPath}`,
+      remediation: `Check permissions and disk space. Error: ${message}`,
       timestamp: new Date().toISOString(),
     };
   }
@@ -88,7 +88,7 @@ const checkPathExists = async (targetPath: string): Promise<DiagnosticsCheckResu
       type: 'storage-access',
       status: 'passed',
       title,
-      description: `Storage directory ${targetPath} exists and is accessible`,
+      description: `Accessible: ${targetPath}`,
       timestamp: new Date().toISOString(),
     };
   } catch {
@@ -96,8 +96,8 @@ const checkPathExists = async (targetPath: string): Promise<DiagnosticsCheckResu
       type: 'storage-access',
       status: 'warning',
       title,
-      description: `Storage directory ${targetPath} cannot be accessed`,
-      remediation: 'Ensure directory exists and check permissions.',
+      description: `Cannot access: ${targetPath}`,
+      remediation: 'Ensure the directory exists and check permissions.',
       timestamp: new Date().toISOString(),
     };
   }
@@ -112,7 +112,7 @@ const checkDockerComposeHealth = async (): Promise<DiagnosticsCheckResult[]> => 
         type: 'runtime-health',
         status: 'passed',
         title: 'Docker Compose',
-        description: 'Bundled docker-compose binary is available',
+        description: 'Bundled binary available.',
         timestamp: new Date().toISOString(),
       });
     } else {
@@ -166,7 +166,7 @@ const checkPodmanHealth = async (): Promise<DiagnosticsCheckResult[]> => {
         type: 'runtime-health',
         status: 'passed',
         title: 'Podman Binary',
-        description: 'Podman binary is available and executable',
+        description: 'Bundled binary available.',
         timestamp: new Date().toISOString(),
       });
     } else {
@@ -190,7 +190,7 @@ const checkPodmanHealth = async (): Promise<DiagnosticsCheckResult[]> => {
     type: 'runtime-health',
     status: 'passed',
     title: 'Environment Requirement',
-    description: isVmRequired ? 'A Linux VM (Podman Machine) is required on this platform' : 'No VM required (Native Linux)',
+    description: isVmRequired ? 'Podman machine required on this platform.' : 'No VM required on Linux.',
     timestamp: new Date().toISOString(),
   });
 
@@ -209,7 +209,7 @@ const checkPodmanHealth = async (): Promise<DiagnosticsCheckResult[]> => {
             type: 'runtime-health',
             status: 'passed',
             title: 'Podman Machine',
-            description: `Podman machine '${activeMachine.Name}' is running. On macOS and Windows, this virtual machine is required to run Linux containers.`,
+            description: `'${activeMachine.Name}' is running.`,
             timestamp: new Date().toISOString(),
           });
         } else if (activeMachine) {
@@ -217,8 +217,8 @@ const checkPodmanHealth = async (): Promise<DiagnosticsCheckResult[]> => {
             type: 'runtime-health',
             status: failureStatus,
             title: 'Podman Machine',
-            description: `Podman machine '${activeMachine.Name}' exists but is not running. On macOS and Windows, Podman requires an active virtual machine to function.`,
-            remediation: 'Click "Attempt Fix" to start the Podman machine.',
+            description: `'${activeMachine.Name}' is stopped.`,
+            remediation: 'Click "Fix" to start the Podman machine.',
             timestamp: new Date().toISOString(),
           });
           return checks; // Hide engine checks unless Podman machine is running
@@ -227,8 +227,8 @@ const checkPodmanHealth = async (): Promise<DiagnosticsCheckResult[]> => {
             type: 'runtime-health',
             status: failureStatus,
             title: 'Podman Machine',
-            description: `Dedicated Podman machine '${FRAPPE_LOCAL_MACHINE_NAME}' not found`,
-            remediation: 'Click "Attempt Fix" to initialize and start a new Podman machine.',
+            description: `'${FRAPPE_LOCAL_MACHINE_NAME}' not found.`,
+            remediation: 'Click "Fix" to create and start the Podman machine.',
             timestamp: new Date().toISOString(),
           });
           return checks;
@@ -238,8 +238,8 @@ const checkPodmanHealth = async (): Promise<DiagnosticsCheckResult[]> => {
           type: 'runtime-health',
           status: failureStatus,
           title: 'Podman Machine',
-          description: `No Podman machines found. Dedicated machine '${FRAPPE_LOCAL_MACHINE_NAME}' is required.`,
-          remediation: 'Click "Attempt Fix" to initialize and start a new Podman machine.',
+          description: `No machines found. '${FRAPPE_LOCAL_MACHINE_NAME}' is required.`,
+          remediation: 'Click "Fix" to create and start the Podman machine.',
           timestamp: new Date().toISOString(),
         });
         return checks;
@@ -249,8 +249,8 @@ const checkPodmanHealth = async (): Promise<DiagnosticsCheckResult[]> => {
         type: 'runtime-health',
         status: failureStatus,
         title: 'Podman Machine',
-        description: `Unable to query Podman machine status: ${err instanceof Error ? err.message : 'Unknown error'}`,
-        remediation: 'Ensure Podman Desktop is running or check `podman machine ls` manually.',
+        description: `Could not query status: ${err instanceof Error ? err.message : 'Unknown error'}`,
+        remediation: 'Check `podman machine ls` or ensure Podman Desktop is running.',
         timestamp: new Date().toISOString(),
       });
       return checks;
@@ -260,7 +260,7 @@ const checkPodmanHealth = async (): Promise<DiagnosticsCheckResult[]> => {
       type: 'runtime-health',
       status: 'skipped',
       title: 'Podman Machine',
-      description: 'Podman machine is not required on native Linux environments.',
+      description: 'Not required on Linux.',
       timestamp: new Date().toISOString(),
     });
   }
@@ -278,7 +278,7 @@ const checkPodmanHealth = async (): Promise<DiagnosticsCheckResult[]> => {
           type: 'runtime-health',
           status: 'passed',
           title: 'Podman Engine',
-          description: 'Podman engine is running and accepting connections',
+          description: 'Running and accepting connections.',
           timestamp: new Date().toISOString(),
         });
       } else {
@@ -313,7 +313,7 @@ const checkPodmanHealth = async (): Promise<DiagnosticsCheckResult[]> => {
           type: 'runtime-health',
           status: 'passed',
           title: 'Orchestrator Connection',
-          description: `Orchestrator connected to engine via ${runtimeEnv.DOCKER_HOST || 'default socket'}`,
+          description: `Connected via ${runtimeEnv.DOCKER_HOST || 'default socket'}`,
           timestamp: new Date().toISOString(),
         });
       } else {
