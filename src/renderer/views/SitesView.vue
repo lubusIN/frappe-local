@@ -105,8 +105,10 @@
 
         <template v-else>
           <Tabs
+            :model-value="activeTab"
             :tabs="[{ label: 'Overview', value: 'Overview' }, { label: 'Apps', value: 'Apps' }]"
             class="flex-1 min-h-0"
+            @update:model-value="activeTab = String($event)"
           >
             <template #tab-panel="{ tab }">
               <SiteOverviewTab
@@ -253,6 +255,7 @@ const {
 } = useResourceTaskState('site', computed(() => tasks.value || []));
 
 const onSiteCreated = (site: SiteListItem) => {
+  selectedSiteId.value = site.id;
   trackSiteCreationToast(site, {
     refreshSites: refresh,
     selectedTaskId,
@@ -312,6 +315,7 @@ const getDisplayLabel = (row: SiteListItem) => {
 
 const selectedSiteId = usePersistedSelection('frappeLocal:selectedSiteId');
 const showList = usePersistedBoolean('frappeLocal:sitesShowList', true);
+const activeTab = usePersistedSelection('frappeLocal:sitesActiveTab');
 
 const selectSite = (id: string) => {
   selectedSiteId.value = id;

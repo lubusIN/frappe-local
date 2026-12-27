@@ -105,8 +105,10 @@
 
         <template v-else>
           <Tabs
+            :model-value="activeTab"
             :tabs="[{ label: 'Overview', value: 'Overview' }, { label: 'Apps', value: 'Apps' }]"
             class="flex-1 min-h-0"
+            @update:model-value="activeTab = String($event)"
           >
             <template #tab-panel="{ tab }">
               <BenchOverviewTab
@@ -346,6 +348,7 @@ const usageData = ref<{ benches: string[]; sites: string[]; apps?: string[] }>({
 
 const selectedBenchId = usePersistedSelection('frappeLocal:selectedBenchId');
 const showList = usePersistedBoolean('frappeLocal:benchesShowList', true);
+const activeTab = usePersistedSelection('frappeLocal:benchesActiveTab');
 
 const selectBench = (id: string) => {
   selectedBenchId.value = id;
@@ -767,6 +770,7 @@ const onOpenBenchFolder = async (id: string) => {
 };
 
 const onBenchCreated = async (bench: BenchListItem) => {
+  selectedBenchId.value = bench.id;
   const benchStartTime = Date.now();
   void refresh(true);
   
