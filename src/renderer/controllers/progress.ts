@@ -19,6 +19,7 @@ export type ProgressTaskSummary = {
   }>;
   readonly stepName: string | null;
   readonly createdAt: string;
+  readonly startedAt?: string | null;
   readonly timestamp: string;
   readonly errorCode: string | null;
   readonly resource: ProgressTaskResource;
@@ -151,6 +152,7 @@ export const upsertProgressTask = (
     logs: logs.slice(-MAX_LOGS_PER_TASK),
     stepName: event.stepName,
     createdAt: existing?.createdAt ?? event.timestamp,
+    startedAt: existing?.startedAt ?? (event.status === 'running' ? event.timestamp : null),
     timestamp: event.timestamp,
     errorCode: event.errorCode ?? existing?.errorCode ?? null,
     resource: payloadResource ?? detectProgressTaskResource(event.taskName),

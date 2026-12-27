@@ -46,9 +46,18 @@
 
     <div
       v-if="(state.error || customAppsError) && displayedApps.length === 0"
-      class="px-2 py-3 text-xs text-center text-ink-red-7"
+      class="flex flex-col items-center gap-3 px-2 py-6 text-xs text-center text-ink-red-7"
     >
-      {{ state.error || customAppsError }}
+      <span>{{ state.error || customAppsError }}</span>
+      <Button
+        size="sm"
+        variant="subtle"
+        icon-left="lucide-refresh-cw"
+        :loading="isSyncing"
+        @click="syncCatalog"
+      >
+        Retry
+      </Button>
     </div>
     <div
       v-else-if="(state.loading || customAppsLoading) && displayedApps.length === 0"
@@ -98,35 +107,41 @@
             <div
               v-for="app in section.apps"
               :key="app.appId"
-              class="group flex cursor-pointer items-center gap-3.5 rounded-7 p-3 -mx-3 transition-colors hover:bg-surface-gray-1"
-              @click="openAppDetails(app)"
+              class="group flex items-center gap-3.5 rounded-7 p-3 -mx-3 transition-colors hover:bg-surface-gray-1"
             >
-              <!-- Icon -->
-              <img
-                v-if="app.icon && !imageErrors[app.appId]"
-                :src="app.icon"
-                class="size-10 shrink-0 rounded-6 object-cover ring-1 ring-outline-gray-2"
-                @error="imageErrors[app.appId] = true"
+              <button
+                type="button"
+                class="flex min-w-0 flex-1 cursor-pointer items-center gap-3.5 text-left"
+                :aria-label="`View details for ${app.appName}`"
+                @click="openAppDetails(app)"
               >
-              <div
-                v-else
-                class="flex size-10 shrink-0 items-center justify-center rounded-6 bg-surface-gray-2 text-sm-semibold text-ink-gray-6 ring-1 ring-outline-gray-2"
-              >
-                {{ (app.appName || '').charAt(0).toUpperCase() }}
-              </div>
-
-              <!-- Title & Description -->
-              <div class="flex min-w-0 flex-1 flex-col gap-0.5">
-                <h3 class="truncate text-sm-medium text-ink-gray-9 group-hover:underline decoration-outline-gray-4 underline-offset-2">
-                  {{ app.appName }}
-                </h3>
-                <p
-                  class="truncate text-xs text-ink-gray-5"
-                  :title="app.description"
+                <!-- Icon -->
+                <img
+                  v-if="app.icon && !imageErrors[app.appId]"
+                  :src="app.icon"
+                  class="size-10 shrink-0 rounded-6 object-cover ring-1 ring-outline-gray-2"
+                  @error="imageErrors[app.appId] = true"
                 >
-                  {{ app.description || 'No description provided' }}
-                </p>
-              </div>
+                <div
+                  v-else
+                  class="flex size-10 shrink-0 items-center justify-center rounded-6 bg-surface-gray-2 text-sm-semibold text-ink-gray-6 ring-1 ring-outline-gray-2"
+                >
+                  {{ (app.appName || '').charAt(0).toUpperCase() }}
+                </div>
+
+                <!-- Title & Description -->
+                <div class="flex min-w-0 flex-1 flex-col gap-0.5">
+                  <h3 class="truncate text-sm-medium text-ink-gray-9 group-hover:underline decoration-outline-gray-4 underline-offset-2">
+                    {{ app.appName }}
+                  </h3>
+                  <p
+                    class="truncate text-xs text-ink-gray-5"
+                    :title="app.description"
+                  >
+                    {{ app.description || 'No description provided' }}
+                  </p>
+                </div>
+              </button>
 
               <!-- Right Actions -->
               <div class="flex shrink-0 items-center gap-1.5">

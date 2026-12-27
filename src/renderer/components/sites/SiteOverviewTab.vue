@@ -255,6 +255,7 @@
 import { computed } from 'vue';
 import { Alert, Button, ScrollArea, Tooltip, toast } from 'frappe-ui';
 import InstalledAppsSection from '@frappe-local/renderer/components/InstalledAppsSection.vue';
+import { useFrontDoorStatus } from '@frappe-local/renderer/composables/system/useFrontDoorStatus';
 import { formatShortPath } from '@frappe-local/renderer/utils/format';
 import { normalizeSiteHost } from '@frappe-local/shared/utils/site-hostname';
 import type { ProgressTaskSummary } from '@frappe-local/renderer/controllers';
@@ -266,6 +267,7 @@ const props = withDefaults(defineProps<{
   benchStatus: string | undefined;
   benchName?: string;
   benchVersion?: string;
+  benchHttpPort?: number;
   showStartBench?: boolean;
   updating: boolean;
   deleting: boolean;
@@ -275,6 +277,7 @@ const props = withDefaults(defineProps<{
 }>(), {
   benchName: undefined,
   benchVersion: undefined,
+  benchHttpPort: undefined,
   showStartBench: false,
   tasks: () => [],
 });
@@ -294,9 +297,19 @@ defineEmits([
   'manageApps',
 ]);
 
+const { isFrontDoorAvailable, isFrontDoorSecure } = useFrontDoorStatus();
+
+const DEFAULT_FALLBACK_HTTP_PORT = 8080;
+
 const siteUrl = computed(() => {
   const host = normalizeSiteHost(props.site.name);
-  return host ? `http://${host}` : '';
+  if (!host) return '';
+  if (isFrontDoorAvailable.value) {
+    const protocol = isFrontDoorSecure.value ? 'https' : 'http';
+    return `${protocol}://${host}`;
+  }
+  const port = props.benchHttpPort ?? DEFAULT_FALLBACK_HTTP_PORT;
+  return `http://${host}:${port}`;
 });
 
 const latestTask = computed(() => {

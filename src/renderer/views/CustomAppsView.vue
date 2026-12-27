@@ -41,7 +41,7 @@
     </PageHeader>
 
     <StatePanel
-      v-if="error && !hasAnyApps"
+      v-if="error"
       kind="error"
       title="Unable to load custom apps"
       :body="error"
@@ -57,7 +57,7 @@
     />
 
     <div
-      v-if="!error && hasAnyApps"
+      v-if="hasAnyApps"
       class="mx-auto flex w-full max-w-4xl flex-col gap-5"
     >
       <div class="flex flex-wrap items-center justify-between gap-2.5">

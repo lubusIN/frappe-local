@@ -119,6 +119,7 @@
                 :bench-status="selectedBenchForSiteApps?.status"
                 :bench-name="selectedBenchForSiteApps?.name"
                 :bench-version="selectedBenchForSiteApps?.frappeVersion"
+                :bench-http-port="selectedBenchForSiteApps?.httpPort"
                 :show-start-bench="showFooterStartBench"
                 :tasks="selectedSiteTasks"
                 :updating="updating"
@@ -278,6 +279,9 @@ const {
 } = useResourceTaskState('site', computed(() => tasks.value || []));
 
 const onSiteCreated = (site: SiteListItem) => {
+  if (benchFilter.value && benchFilter.value !== site.benchId) {
+    benchFilter.value = site.benchId;
+  }
   selectedSiteId.value = site.id;
   trackSiteCreationToast(site, {
     refreshSites: refresh,
@@ -463,11 +467,15 @@ const showCreateSiteModal = ref(false);
 const creatableBenches = computed(() => allBenches.value.filter((bench) => bench.status === 'running' || bench.status === 'success'));
 
 const selectedSite = computed(() => {
+  const candidates = benchFilter.value
+    ? sites.value.filter((s) => s.benchId === benchFilter.value)
+    : sites.value;
+  if (candidates.length === 0) return null;
   if (selectedSiteId.value) {
-    const found = sites.value.find((s) => s.id === selectedSiteId.value);
+    const found = candidates.find((s) => s.id === selectedSiteId.value);
     if (found) return found;
   }
-  return sites.value[0] ?? null;
+  return candidates[0] ?? null;
 });
 
 watch(
@@ -500,12 +508,17 @@ watch(
 
 watch(benchFilter, (nextBenchId) => {
   const currentQueryBenchId = typeof route.query.benchId === 'string' ? route.query.benchId : '';
-  if (nextBenchId === currentQueryBenchId) return;
+  const currentQuerySiteId = typeof route.query.siteId === 'string' ? route.query.siteId : '';
+  const siteMatchesBench = !nextBenchId || !currentQuerySiteId || sites.value.some((s) => s.id === currentQuerySiteId && s.benchId === nextBenchId);
+  if (nextBenchId === currentQueryBenchId && siteMatchesBench) return;
   const nextQuery = { ...route.query };
   if (nextBenchId) {
     nextQuery.benchId = nextBenchId;
   } else {
     delete nextQuery.benchId;
+  }
+  if (!siteMatchesBench) {
+    delete nextQuery.siteId;
   }
   void router.replace({ query: nextQuery });
 });

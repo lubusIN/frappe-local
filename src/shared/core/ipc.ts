@@ -310,7 +310,7 @@ export type RendererBridge = {
   readonly openSiteShell: (id: string) => Promise<boolean>;
   readonly openSiteExternal: (id: string, pathname?: string) => Promise<boolean>;
   readonly getSettings: () => Promise<SettingsItem | null>;
-  readonly setSettings: (settings: SettingsItem) => Promise<SettingsItem>;
+  readonly setSettings: (settings: Partial<SettingsItem>) => Promise<SettingsItem>;
   readonly getSystemResources: () => Promise<SystemResources>;
 
   readonly subscribeTaskRunnerEvents: () => Promise<boolean>;

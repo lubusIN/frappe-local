@@ -161,7 +161,7 @@
 
 <script setup lang="ts">
 import { Button, FormControl, LoadingIndicator, Select, TabButtons, Tooltip, toast } from 'frappe-ui';
-import { computed, ref } from 'vue';
+import { computed, onUnmounted, ref, watch } from 'vue';
 import ConfirmationDialog from '@frappe-local/renderer/components/dialogs/ConfirmationDialog.vue';
 import EmptyState from '@frappe-local/renderer/components/ui/EmptyState.vue';
 import ErrorNotice from '@frappe-local/renderer/components/ui/ErrorNotice.vue';
@@ -244,22 +244,23 @@ const getStatusCount = (value: string | number): number => {
   return statusCounts.value[key] ?? 0;
 };
 
-const statusTabOptions = computed<Array<{ label: string; value: TaskStatus | 'all' }>>(() => [
-  { label: 'All', value: 'all' },
-  { label: formatStatus('running', 'task'), value: 'running' },
-  { label: formatStatus('queued', 'task'), value: 'queued' },
-  { label: formatStatus('cancelling', 'task'), value: 'cancelling' },
-  { label: formatStatus('failure', 'task'), value: 'failure' },
-  { label: formatStatus('success', 'task'), value: 'success' },
-  { label: formatStatus('cancelled', 'task'), value: 'cancelled' },
-].filter((option) => option.value === 'all' || getStatusCount(option.value) > 0 || statusFilterModel.value === option.value));
+const statusTabOptions = computed<Array<{ label: string; value: TaskStatus | 'all' }>>(() => {
+  const options: Array<{ label: string; value: TaskStatus | 'all' }> = [
+    { label: 'All', value: 'all' },
+    { label: formatStatus('running', 'task'), value: 'running' },
+    { label: formatStatus('queued', 'task'), value: 'queued' },
+    { label: formatStatus('cancelling', 'task'), value: 'cancelling' },
+    { label: formatStatus('failure', 'task'), value: 'failure' },
+    { label: formatStatus('success', 'task'), value: 'success' },
+    { label: formatStatus('cancelled', 'task'), value: 'cancelled' },
+  ];
+  return options.filter((option) => option.value === 'all' || getStatusCount(option.value) > 0 || statusFilterModel.value === option.value);
+});
 
 const activityRows = computed(() =>
   sortProgressTasksActiveFirst(
     filterProgressTasks({
       tasks: props.tasks,
-      loading: props.loading,
-      error: props.error,
       statusFilter: statusFilterModel.value,
       resourceFilter: props.showResourceFilter ? resourceFilterModel.value : 'all',
       recentOnly: recentOnly.value,
@@ -268,13 +269,49 @@ const activityRows = computed(() =>
   )
 );
 
+const nowMs = ref(Date.now());
+let delayTimerId: ReturnType<typeof setInterval> | null = null;
+
+const stopDelayTimer = () => {
+  if (delayTimerId !== null) {
+    clearInterval(delayTimerId);
+    delayTimerId = null;
+  }
+};
+
+const hasPendingCancellableDelay = computed(() =>
+  activityRows.value.some((task) => {
+    if (task.status !== 'running' || task.cancellable !== false || task.cancellableAfterMs == null) {
+      return false;
+    }
+    if (!task.startedAt) return false;
+    return nowMs.value - Date.parse(task.startedAt) < task.cancellableAfterMs;
+  })
+);
+
+watch(
+  hasPendingCancellableDelay,
+  (waiting) => {
+    stopDelayTimer();
+    if (waiting) {
+      nowMs.value = Date.now();
+      delayTimerId = setInterval(() => {
+        nowMs.value = Date.now();
+      }, 1000);
+    }
+  },
+  { immediate: true }
+);
+
+onUnmounted(stopDelayTimer);
+
 const isTaskActive = (task: ProgressTaskSummary): boolean => isProgressTaskActive(task);
 
 const canCancelTask = (task: ProgressTaskSummary): boolean => {
   if (task.status !== 'running' && task.status !== 'queued') return false;
   if (task.cancellable !== false) return true;
-  if (task.cancellableAfterMs == null) return false;
-  const elapsed = Date.now() - Date.parse(task.createdAt);
+  if (task.status !== 'running' || task.cancellableAfterMs == null) return false;
+  const elapsed = task.startedAt ? nowMs.value - Date.parse(task.startedAt) : 0;
   return elapsed >= task.cancellableAfterMs;
 };
 

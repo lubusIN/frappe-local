@@ -105,6 +105,7 @@
                 <i
                   v-if="group.status === 'success'"
                   class="lucide-check-circle-2 size-3.5 shrink-0 text-ink-green-5"
+                  aria-hidden="true"
                 />
                 <i
                   v-else-if="group.status === 'running'"
@@ -114,11 +115,24 @@
                 <i
                   v-else-if="group.status === 'failure'"
                   class="lucide-x-circle size-3.5 shrink-0 text-ink-red-5"
+                  aria-hidden="true"
                 />
                 <i
                   v-else
                   class="lucide-circle-dashed size-3.5 shrink-0 text-ink-gray-4"
+                  aria-hidden="true"
                 />
+                <span class="sr-only">
+                  {{
+                    group.status === 'success'
+                      ? 'Completed:'
+                      : group.status === 'running'
+                        ? 'Running:'
+                        : group.status === 'failure'
+                          ? 'Failed:'
+                          : 'Pending:'
+                  }}
+                </span>
                 <span class="truncate">{{ group.name }}</span>
               </div>
               <TaskTimer
@@ -689,6 +703,7 @@ const formattedStatus = computed(() => {
   if (!props.task) return '';
 
   if (props.task.status === 'queued') return 'Queued';
+  if (props.task.status === 'cancelling') return 'Cancelling...';
 
   if (isBusy.value) {
     const name = String(props.task.taskName ?? '').toLowerCase();
@@ -743,9 +758,11 @@ const scrollToBottom = () => {
 };
 
 watch(
-  () => displayedLogs.value.length,
-  async () => {
+  () => [selectedStep.value?.id ?? null, displayedLogs.value.length] as const,
+  async ([nextStepId, nextLen], [prevStepId, prevLen]) => {
     if (!isBusy.value || !autoScroll.value) return;
+    if (nextStepId !== prevStepId || nextLen <= prevLen) return;
+    if (selectedStep.value && selectedStep.value.status !== 'running') return;
     await nextTick();
     scrollToBottom();
   }

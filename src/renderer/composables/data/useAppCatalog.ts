@@ -52,21 +52,25 @@ export const findAppDependents = (
   installedAppIds: readonly string[],
   getAppInfo: (appId: string) => ResolvedAppInfo
 ): string[] => {
-  const targetInfo = getAppInfo(targetAppId);
-  const targetSlugs = new Set(
-    [targetAppId, targetInfo.id, targetInfo.name, targetInfo.slug]
+  const getAliasSlugs = (appId: string, info: ResolvedAppInfo): string[] => {
+    const isRegistry = info.type === 'registry' || (!info.type && !info.slug);
+    const candidates = isRegistry
+      ? [appId, info.id, info.slug]
+      : [appId, info.id, info.name, info.slug];
+    return candidates
       .filter((value): value is string => Boolean(value && value.trim()))
-      .map(normalizeDepSlug)
-  );
+      .map(normalizeDepSlug);
+  };
+
+  const targetInfo = getAppInfo(targetAppId);
+  const targetSlugs = new Set(getAliasSlugs(targetAppId, targetInfo));
   if (targetSlugs.has('frappe')) return [];
 
   const dependents: string[] = [];
   for (const appId of installedAppIds) {
     if (appId === targetAppId || normalizeDepSlug(appId) === 'frappe') continue;
     const info = getAppInfo(appId);
-    const infoSlugs = [appId, info.id, info.name, info.slug]
-      .filter((value): value is string => Boolean(value && value.trim()))
-      .map(normalizeDepSlug);
+    const infoSlugs = getAliasSlugs(appId, info);
     if (infoSlugs.some((slug) => targetSlugs.has(slug))) continue;
 
     const required = (info.requiredApps ?? []).map(normalizeDepSlug);

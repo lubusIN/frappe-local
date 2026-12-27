@@ -5,6 +5,8 @@ import { useColorScheme } from 'frappe-ui';
 
 export type ThemeMode = 'light' | 'dark' | 'system';
 
+let latestThemeRequestId = 0;
+
 export const useTheme = () => {
   const { form, configured, originalSettings, refresh } = useSettings();
   const { setColorScheme } = useColorScheme();
@@ -13,15 +15,21 @@ export const useTheme = () => {
   const theme = computed<ThemeMode>(() => (form.value?.theme as ThemeMode) ?? 'system');
 
   const setTheme = async (nextTheme: ThemeMode) => {
+    const requestId = ++latestThemeRequestId;
+    const previousTheme = theme.value;
     setColorScheme(nextTheme);
     try {
-      const saved = await ipc.setSettings({ ...form.value, theme: nextTheme });
-      originalSettings.value = { ...saved };
-      form.value = { ...saved };
+      const saved = await ipc.setSettings({ theme: nextTheme });
+      if (requestId !== latestThemeRequestId) return;
+      if (originalSettings.value) {
+        originalSettings.value = { ...originalSettings.value, theme: saved.theme };
+      }
+      form.value = { ...form.value, theme: saved.theme };
       configured.value = true;
     } catch {
+      if (requestId !== latestThemeRequestId) return;
       // Revert visual scheme if persisting fails
-      setColorScheme(theme.value);
+      setColorScheme(previousTheme);
     }
   };
 

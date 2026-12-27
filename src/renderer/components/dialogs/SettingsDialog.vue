@@ -141,7 +141,9 @@ const groups = computed<GroupDefinition[]>(() => [
         icon: 'lucide-settings',
         component: markRaw(SettingsGeneralTab),
         props: {
-          form: form.value,
+          form: isCustomTerminalMode.value
+            ? { ...form.value, terminalPreference: customTerminalDraft.value }
+            : form.value,
           loading: loading.value,
           error: error.value,
           terminalOptions: terminalOptions.value,
@@ -355,6 +357,7 @@ const onPickStoragePath = async () => {
 const availableTerminals = ref<AvailableTerminal[]>([{ id: 'default', name: 'System Default' }]);
 const terminalsLoaded = ref(false);
 const isCustomTerminalMode = ref(false);
+const customTerminalDraft = ref('');
 const terminalOptions = computed(() => [
   ...availableTerminals.value.map((t) => ({ label: t.name, value: t.id })),
   { label: 'Custom...', value: 'custom' },
@@ -372,12 +375,10 @@ const selectedTerminalOption = computed({
     if (val === 'custom') {
       isCustomTerminalMode.value = true;
       const pref = form.value.terminalPreference?.trim() || 'default';
-      if (availableTerminals.value.some((t) => t.id === pref)) {
-        suppressNextAutoSave = true;
-        form.value = { ...form.value, terminalPreference: '' };
-      }
+      customTerminalDraft.value = availableTerminals.value.some((t) => t.id === pref) ? '' : pref;
     } else {
       isCustomTerminalMode.value = false;
+      customTerminalDraft.value = '';
       form.value = { ...form.value, terminalPreference: val };
     }
   },
@@ -435,6 +436,13 @@ const performSave = async () => {
 };
 
 const updateFormField = <K extends keyof Settings>(key: K, value: Settings[K]) => {
+  if (key === 'terminalPreference' && isCustomTerminalMode.value) {
+    const nextDraft = String(value ?? '');
+    customTerminalDraft.value = nextDraft;
+    if (!nextDraft.trim()) {
+      return;
+    }
+  }
   form.value = {
     ...form.value,
     [key]: value,
@@ -479,12 +487,19 @@ const onSave = async () => {
   if (originalSettings.value && form.value.shareSshKeys !== originalSettings.value.shareSshKeys) {
     const newSshValue = form.value.shareSshKeys;
     await handleSshToggle(newSshValue, async () => {
+      let generalSaveFailed = false;
       if (hasNonSshChanges()) {
         await save();
+        generalSaveFailed = Boolean(error.value);
       }
       const ok = await performSshSave(newSshValue, false);
-      await refresh();
-      if (ok) markSaved();
+      if (ok && !generalSaveFailed) {
+        await refresh();
+        markSaved();
+      } else if (ok && generalSaveFailed && originalSettings.value) {
+        originalSettings.value = { ...originalSettings.value, shareSshKeys: newSshValue };
+        error.value = error.value || 'SSH setting saved, but other changes failed to save.';
+      }
     });
   } else {
     await performSave();
@@ -493,6 +508,14 @@ const onSave = async () => {
 
 let saveTimeout: ReturnType<typeof setTimeout> | null = null;
 let suppressNextAutoSave = false;
+
+const scheduleAutoSave = () => {
+  if (saveTimeout) clearTimeout(saveTimeout);
+  saveTimeout = setTimeout(() => {
+    saveTimeout = null;
+    void onSave();
+  }, 500);
+};
 
 watch(
   form,
@@ -505,23 +528,26 @@ watch(
     if (!originalSettings.value) return;
     if (JSON.stringify(newForm) === JSON.stringify(originalSettings.value)) return;
 
-    if (saveTimeout) clearTimeout(saveTimeout);
-    saveTimeout = setTimeout(() => {
-      saveTimeout = null;
-      void onSave();
-    }, 500);
+    scheduleAutoSave();
   },
   { deep: true }
 );
 
 const onConfirmSshSave = async () => {
   showSshConfirmation.value = false;
+  let generalSaveFailed = false;
   if (hasNonSshChanges()) {
     await save();
+    generalSaveFailed = Boolean(error.value);
   }
   const ok = await performSshSave(pendingSshValue.value, true);
-  await refresh();
-  if (ok) markSaved();
+  if (ok && !generalSaveFailed) {
+    await refresh();
+    markSaved();
+  } else if (ok && generalSaveFailed && originalSettings.value) {
+    originalSettings.value = { ...originalSettings.value, shareSshKeys: pendingSshValue.value };
+    error.value = error.value || 'SSH setting saved, but other changes failed to save.';
+  }
 };
 
 const onCancelSshSave = () => {
@@ -531,6 +557,9 @@ const onCancelSshSave = () => {
     ...form.value,
     shareSshKeys: originalSettings.value?.shareSshKeys ?? false,
   };
+  if (hasNonSshChanges()) {
+    scheduleAutoSave();
+  }
 };
 
 onMounted(async () => {

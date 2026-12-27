@@ -198,12 +198,13 @@ export const findDependentApps = async (options: {
     return [];
   }
 
-  const resolveSlugAndLabel = async (appId: string): Promise<{ slug: string; label: string; storedRequired: string[] }> => {
+  const resolveSlugAndLabel = async (appId: string): Promise<{ slug: string; label: string; source?: string; storedRequired: string[] }> => {
     const customApp = findCustomAppByIdOrName(customAppsList, appId);
     if (customApp) {
       return {
         slug: normalizeRequiredAppSlug(customApp.name),
         label: customApp.title || customApp.name,
+        source: customApp.source,
         storedRequired: customApp.requiredApps ?? [],
       };
     }
@@ -214,6 +215,7 @@ export const findDependentApps = async (options: {
     return {
       slug: normalizeRequiredAppSlug(catalogItem?.id ?? appId),
       label: catalogItem?.name ?? appId,
+      source: catalogItem?.source,
       storedRequired: catalogItem?.requiredApps ?? [],
     };
   };
@@ -222,7 +224,8 @@ export const findDependentApps = async (options: {
   for (const app of remainingApps) {
     if (normalizeRequiredAppSlug(app) === 'frappe') continue;
     const resolved = await resolveSlugAndLabel(app);
-    const diskRequired = readDiskRequiredApps(benchPath, resolved.slug);
+    const installedFolder = (benchPath ? findExistingAppFolder(benchPath, resolved.slug, resolved.source) : null) ?? resolved.slug;
+    const diskRequired = readDiskRequiredApps(benchPath, installedFolder);
     const deps = new Set(
       [...resolved.storedRequired, ...diskRequired]
         .map(normalizeRequiredAppSlug)

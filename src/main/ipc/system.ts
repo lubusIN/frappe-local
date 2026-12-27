@@ -325,7 +325,15 @@ export const registerSystemIpc = (
     if (typeof url !== 'string') {
       return false;
     }
-    return operations.openExternal(url);
+    try {
+      const parsed = new URL(url.trim());
+      if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+        return false;
+      }
+      return operations.openExternal(parsed.toString());
+    } catch {
+      return false;
+    }
   });
 
   ipcMainLike.handle(ipcChannels.utilsGetAvailableTerminals, async () => {
