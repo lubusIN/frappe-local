@@ -71,6 +71,7 @@
 
     <EmptyState
       v-else-if="activityRows.length === 0"
+      :class="emptyStateClass"
       title="No activity yet"
       :description="emptyDescription"
       icon="lucide-activity"
@@ -188,12 +189,14 @@ const props = withDefaults(defineProps<{
   showResourceFilter?: boolean;
   defaultRecentOnly?: boolean;
   emptyDescription?: string;
+  emptyStateClass?: string;
 }>(), {
   loading: false,
   error: null,
   showResourceFilter: false,
   defaultRecentOnly: false,
-  emptyDescription: 'Background tasks like creating benches, installing apps, and migrating sites will appear here.',
+  emptyDescription: 'Bench, app, and site tasks will appear here.',
+  emptyStateClass: '',
 });
 
 const emit = defineEmits<{

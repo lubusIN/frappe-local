@@ -1,5 +1,5 @@
 <template>
-  <section class="flex flex-col gap-6">
+  <section class="flex flex-1 flex-col gap-6">
     <PageHeader class="[-webkit-app-region:drag]">
       <h1 class="text-lg-medium truncate text-ink-gray-9">
         My Apps
@@ -13,6 +13,7 @@
           @change="onImportFileSelected"
         >
         <Button
+          v-if="hasAnyApps"
           variant="ghost"
           :disabled="loading || importing"
           :icon-left="'lucide-upload'"
@@ -21,6 +22,7 @@
           Import
         </Button>
         <Button
+          v-if="hasAnyApps"
           variant="ghost"
           :disabled="loading || customApps.length === 0"
           :icon-left="'lucide-download'"
@@ -213,16 +215,29 @@
 
     <EmptyState
       v-if="!error && !loading && !hasAnyApps"
-      title="No custom apps found"
-      description="Register a custom app from GitHub or a local directory to install it on your benches."
+      class="flex-1 !min-h-0 pb-28"
+      title="No apps yet"
+      description="Add from GitHub or a local folder to install on your benches."
       :icon="'lucide-package'"
     >
-      <Button
-        variant="solid"
-        @click="showAddModal = true"
-      >
-        Add Custom App
-      </Button>
+      <div class="flex items-center justify-center gap-2">
+        <Button
+          variant="solid"
+          :disabled="importing"
+          :icon-left="'lucide-plus'"
+          @click="showAddModal = true"
+        >
+          Add
+        </Button>
+        <Button
+          variant="outline"
+          :disabled="importing"
+          :icon-left="'lucide-upload'"
+          @click="triggerImport"
+        >
+          Import
+        </Button>
+      </div>
     </EmptyState>
 
     <AddCustomAppModal

@@ -1,6 +1,15 @@
 <template>
   <div class="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-surface-base text-ink-gray-9">
-    <PageHeaderBase class="z-10 flex h-12 border-b border-outline-gray-1 bg-surface-base shrink-0 [-webkit-app-region:drag]">
+    <PageHeaderBase
+      v-if="isEmptyState"
+      class="z-10 flex h-12 shrink-0 items-center border-b border-outline-gray-1 bg-surface-base px-4 [-webkit-app-region:drag]"
+    >
+      <PageHeaderTitle title="Sites" />
+    </PageHeaderBase>
+    <PageHeaderBase
+      v-else
+      class="z-10 flex h-12 border-b border-outline-gray-1 bg-surface-base shrink-0 [-webkit-app-region:drag]"
+    >
       <!-- List half -->
       <div
         v-show="showList"
@@ -75,8 +84,40 @@
       </div>
     </PageHeaderBase>
 
+    <!-- EMPTY STATE -->
+    <NoBenchesEmptyState
+      v-if="isEmptyState && allBenches.length === 0"
+      @create="showCreateBenchModal = true"
+    />
+    <EmptyState
+      v-else-if="isEmptyState"
+      class="flex-1 !min-h-0 pb-28"
+      title="No sites yet"
+      description="Create a site to manage its runtime, logs, and apps."
+      :icon="'lucide-app-window'"
+    >
+      <Button
+        v-if="creatableBenches.length > 0"
+        variant="solid"
+        :icon-left="'lucide-plus'"
+        @click="showCreateSiteModal = true"
+      >
+        Create
+      </Button>
+      <Button
+        v-else
+        variant="subtle"
+        @click="router.push('/benches')"
+      >
+        Go to Benches
+      </Button>
+    </EmptyState>
+
     <!-- PANE CONTAINER BELOW HEADER -->
-    <div class="flex min-h-0 flex-1 w-full overflow-hidden">
+    <div
+      v-else
+      class="flex min-h-0 flex-1 w-full overflow-hidden"
+    >
       <!-- Site list pane (Master) -->
       <SiteListPane
         v-show="showList"
@@ -194,6 +235,10 @@
     </div>
 
     <!-- Modals -->
+    <BenchWizardDialog
+      v-model:open="showCreateBenchModal"
+      @created="onBenchCreated"
+    />
     <SiteWizardDialog
       v-model:open="showCreateSiteModal"
       @created="onSiteCreated"
@@ -231,6 +276,9 @@ import ConfirmationDialog from '@frappe-local/renderer/components/dialogs/Confir
 import { usePersistedBoolean, usePersistedSelection, trackSiteCreationToast } from '@frappe-local/renderer/composables/ui';
 
 import SiteListPane from '@frappe-local/renderer/components/sites/SiteListPane.vue';
+import NoBenchesEmptyState from '@frappe-local/renderer/components/benches/NoBenchesEmptyState.vue';
+import EmptyState from '@frappe-local/renderer/components/ui/EmptyState.vue';
+import BenchWizardDialog from '@frappe-local/renderer/components/dialogs/BenchWizardDialog.vue';
 import SiteOverviewTab from '@frappe-local/renderer/components/sites/SiteOverviewTab.vue';
 import SiteAppsTab from '@frappe-local/renderer/components/sites/SiteAppsTab.vue';
 import ActivityList from '@frappe-local/renderer/components/ui/ActivityList.vue';
@@ -241,7 +289,7 @@ import { toastTask } from '@frappe-local/renderer/composables/ui/toastTask';
 import AppUsageDialog from '@frappe-local/renderer/components/dialogs/AppUsageDialog.vue';
 import { findAppDependents, useAppCatalog, useBenches, useSites } from '@frappe-local/renderer/composables/data';
 
-import type { SiteListItem } from '@frappe-local/shared/core';
+import type { BenchListItem, SiteListItem } from '@frappe-local/shared/core';
 
 const ipc = useIpc();
 const route = useRoute();
@@ -314,6 +362,16 @@ const {
   refresh: refreshBenches,
   update: updateBench,
 } = useBenches();
+
+const isEmptyState = computed(
+  () => !loading.value && !benchLoading.value && !error.value && sites.value.length === 0
+);
+const showCreateBenchModal = ref(false);
+
+const onBenchCreated = (bench: BenchListItem) => {
+  void refreshBenches(true);
+  void router.push({ path: '/benches', query: { benchId: bench.id } });
+};
 
 onMounted(() => {
   void refresh(true);

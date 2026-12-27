@@ -1,6 +1,15 @@
 <template>
   <div class="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-surface-base text-ink-gray-9">
-    <PageHeaderBase class="z-10 flex h-12 border-b border-outline-gray-1 bg-surface-base shrink-0 [-webkit-app-region:drag]">
+    <PageHeaderBase
+      v-if="isEmptyState"
+      class="z-10 flex h-12 shrink-0 items-center border-b border-outline-gray-1 bg-surface-base px-4 [-webkit-app-region:drag]"
+    >
+      <PageHeaderTitle title="Benches" />
+    </PageHeaderBase>
+    <PageHeaderBase
+      v-else
+      class="z-10 flex h-12 border-b border-outline-gray-1 bg-surface-base shrink-0 [-webkit-app-region:drag]"
+    >
       <!-- List half -->
       <div
         v-show="showList"
@@ -79,8 +88,17 @@
       </div>
     </PageHeaderBase>
 
+    <!-- EMPTY STATE -->
+    <NoBenchesEmptyState
+      v-if="isEmptyState"
+      @create="showCreateBenchModal = true"
+    />
+
     <!-- PANE CONTAINER BELOW HEADER -->
-    <div class="flex min-h-0 flex-1 w-full overflow-hidden">
+    <div
+      v-else
+      class="flex min-h-0 flex-1 w-full overflow-hidden"
+    >
       <!-- Bench list pane (Master) -->
       <BenchListPane
         v-show="showList"
@@ -265,6 +283,7 @@ import { toastTask } from '@frappe-local/renderer/composables/ui/toastTask';
 import ConfirmationDialog from '@frappe-local/renderer/components/dialogs/ConfirmationDialog.vue';
 import UpdateAppsDialog from '@frappe-local/renderer/components/dialogs/UpdateAppsDialog.vue';
 import BenchListPane from '@frappe-local/renderer/components/benches/BenchListPane.vue';
+import NoBenchesEmptyState from '@frappe-local/renderer/components/benches/NoBenchesEmptyState.vue';
 import BenchOverviewTab from '@frappe-local/renderer/components/benches/BenchOverviewTab.vue';
 import BenchAppsTab from '@frappe-local/renderer/components/benches/BenchAppsTab.vue';
 import ActivityList from '@frappe-local/renderer/components/ui/ActivityList.vue';
@@ -301,6 +320,8 @@ const {
   openInEditor,
   refresh,
 } = useBenches();
+
+const isEmptyState = computed(() => !loading.value && !error.value && benches.value.length === 0);
 
 const { sites, refresh: refreshSites } = useSites();
 

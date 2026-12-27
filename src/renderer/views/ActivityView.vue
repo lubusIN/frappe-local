@@ -1,5 +1,5 @@
 <template>
-  <section class="mx-auto flex w-full max-w-4xl flex-col gap-5">
+  <section class="mx-auto flex w-full max-w-4xl flex-1 flex-col gap-5">
     <PageHeader class="[-webkit-app-region:drag]">
       <div class="flex min-w-0 items-center gap-3">
         <h1 class="text-lg-medium truncate text-ink-gray-9">
@@ -43,6 +43,8 @@
     </PageHeader>
 
     <ActivityList
+      class="flex-1"
+      empty-state-class="flex-1 !min-h-0 pb-28"
       :tasks="tasks"
       :loading="progressLoading"
       :error="progressError"
