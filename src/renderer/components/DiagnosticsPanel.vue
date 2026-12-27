@@ -85,21 +85,11 @@
             </div>
 
             <div class="flex shrink-0 items-center gap-2.5 pt-0.5">
-              <Badge
-                v-if="check.status !== 'passed'"
-                :theme="statusTheme(check.status, 'diagnostic')"
-                variant="subtle"
-                size="md"
-              >
-                {{ formatStatus(check.status, 'diagnostic') }}
-              </Badge>
-
               <Button
                 v-if="(check.title.includes('Windows Subsystem') || check.title.includes('WSL')) && check.status !== 'passed'"
                 variant="solid"
-                size="sm"
-                theme="red"
-                :icon="'lucide-wrench'"
+                size="xs"
+                :icon-left="'lucide-wrench'"
                 :loading="fixing"
                 @click="$emit('fix', 'wsl')"
               >
@@ -108,9 +98,8 @@
               <Button
                 v-else-if="canFix(check)"
                 variant="subtle"
-                size="sm"
-                theme="red"
-                :icon="'lucide-wrench'"
+                size="xs"
+                :icon-left="'lucide-wrench'"
                 :loading="fixing"
                 @click="$emit('fix', check.type)"
               >
@@ -136,11 +125,11 @@
 </template>
 
 <script setup lang="ts">
-import { Badge, Button } from 'frappe-ui';
+import { Button } from 'frappe-ui';
 import { computed} from 'vue';
 import type { DiagnosticsCheckResult, DiagnosticsCheckStatus, DiagnosticsReport } from '@frappe-local/shared/domain';
 import StatePanel from '@frappe-local/renderer/components/ui/StatePanel.vue';
-import { formatStatus, statusTheme } from '@frappe-local/renderer/utils';
+import { formatStatus } from '@frappe-local/renderer/utils';
 
 const props = defineProps<{
   report: DiagnosticsReport | null;
