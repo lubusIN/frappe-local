@@ -117,6 +117,7 @@
                 :updating="updating"
                 :deleting="deleting"
                 :is-busy="isResourceBusy(selectedSite.id)"
+                :can-mutate-apps="canActivateSelectedSiteApps"
                 @clean-cache="onCleanCache(selectedSite.id, selectedSite.name)"
                 @migrate="onMigrate(selectedSite.id, selectedSite.name)"
                 @logs="onStatusClick(selectedSite.id)"
@@ -133,7 +134,6 @@
                 :bench-id="selectedBenchForSiteApps?.id"
                 :bench-status="selectedBenchForSiteApps?.status"
                 :frappe-version="selectedBenchForSiteApps?.frappeVersion"
-                :warning-message="siteAppsWarningMessage"
                 :can-mutate="canActivateSelectedSiteApps"
                 :updating="updating"
                 :activating-app-id="activatingSiteAppId"
@@ -152,6 +152,16 @@
               @click="goToParentBench(selectedSite.benchId)"
             >
               Go to Bench
+            </Button>
+            <Button
+              v-if="showFooterStartBench"
+              variant="subtle"
+              size="sm"
+              icon-left="lucide-play"
+              :disabled="updating"
+              @click="onStartBenchForSite(selectedSite.benchId)"
+            >
+              Start Bench
             </Button>
           </footer>
         </template>
@@ -272,6 +282,7 @@ const {
   benches: allBenches,
   loading: benchLoading,
   refresh: refreshBenches,
+  update: updateBench,
 } = useBenches();
 
 onMounted(() => {
@@ -458,26 +469,59 @@ const selectedBenchForSiteApps = computed(() => {
   return allBenches.value.find((bench) => bench.id === selectedSiteForApps.value?.benchId) ?? null;
 });
 
-const siteAppsWarningMessage = computed(() => {
+const activeParentBenchTask = computed(() => {
   const site = selectedSiteForApps.value;
   if (!site) return null;
-  
-  const siteReady = site.status === 'ready' || site.status === 'failure';
-  if (!siteReady) return 'Wait for site to be ready before managing apps.';
-  
-  if (isResourceBusy(site.id)) return 'Site app management is currently in progress. Please wait.';
-  
-  const bench = allBenches.value.find((b) => b.id === site.benchId);
-  const isBenchReady = bench && (bench.status === 'running' || bench.status === 'success');
-  if (!isBenchReady) return 'Start the bench before managing site apps.';
-  
-  const isBenchBusy = tasks.value.some(t => t.resource === 'bench' && t.resourceId === site.benchId && (t.status === 'queued' || t.status === 'running'));
-  if (isBenchBusy) return 'Wait for bench app management to finish before managing site apps.';
-  
-  return null;
+  return tasks.value.find(
+    (t) => t.resource === 'bench' && t.resourceId === site.benchId && (t.status === 'queued' || t.status === 'running')
+  ) ?? null;
 });
 
-const canActivateSelectedSiteApps = computed(() => siteAppsWarningMessage.value === null);
+const canActivateSelectedSiteApps = computed(() => {
+  const site = selectedSiteForApps.value;
+  const bench = selectedBenchForSiteApps.value;
+  if (!site || !bench) return false;
+  const siteReady = site.status === 'ready' || site.status === 'failure';
+  const benchReady = bench.status === 'running' || bench.status === 'success';
+  return siteReady && benchReady && !isResourceBusy(site.id) && !activeParentBenchTask.value;
+});
+
+const showFooterStartBench = computed(() => {
+  const bench = selectedBenchForSiteApps.value;
+  if (!bench) return false;
+  return bench.status !== 'running' && bench.status !== 'success' && bench.status !== 'queued' && !activeParentBenchTask.value;
+});
+
+const onStartBenchForSite = (benchId: string) => {
+  const bench = allBenches.value.find((b) => b.id === benchId);
+  if (!bench) return;
+
+  const promise = runAndWaitForTask(
+    () => updateBench(bench.id, { status: 'running' }),
+    'bench',
+    bench.id,
+    /^(Start|Restart) bench/i
+  ).then(async (res) => {
+    await Promise.all([refreshBenches(true), refresh(true)]);
+    return res;
+  });
+
+  toastTask(promise, {
+    loading: `Starting bench ${bench.name}`,
+    success: `Bench ${bench.name} started.`,
+    error: `Failed to start bench ${bench.name}.`,
+    action: {
+      label: 'View logs',
+      onClick: (e?: Event) => {
+        e?.preventDefault();
+        const benchTask = tasks.value.find(
+          (t) => t.resource === 'bench' && t.resourceId === bench.id && (t.status === 'queued' || t.status === 'running')
+        ) ?? tasks.value.find((t) => t.resource === 'bench' && t.resourceId === bench.id);
+        selectedTaskId.value = benchTask?.taskId ?? null;
+      },
+    },
+  });
+};
 
 const { getAppInfo, getAppTitle } = useAppCatalog();
 const usageDialogOpen = ref(false);
@@ -497,7 +541,7 @@ const onActivateSiteApp = async (appId: string) => {
     return;
   }
 
-  const bench = allBenches.value.find((b) => b.id === site.benchId);
+  const bench = selectedBenchForSiteApps.value;
   if (!bench || (bench.status !== 'running' && bench.status !== 'success')) {
     toast.error('Bench must be running before managing site apps.');
     return;
@@ -578,7 +622,7 @@ const onConfirmDeactivateSiteApp = async () => {
 
   const appTitle = pendingRemoveSiteAppName.value || appId;
 
-  const bench = allBenches.value.find((b) => b.id === site.benchId);
+  const bench = selectedBenchForSiteApps.value;
   if (!bench || (bench.status !== 'running' && bench.status !== 'success')) {
     toast.error('Bench must be running before managing site apps.');
     onCancelDeactivateSiteApp();

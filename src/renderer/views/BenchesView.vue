@@ -132,7 +132,6 @@
               <BenchAppsTab
                 v-else-if="tab.label === 'Apps'"
                 :bench="selectedBench"
-                :warning-message="benchAppsWarningMessage"
                 :can-mutate="canMutateApps"
                 :updating="updating"
                 :pending-remove-id="pendingRemoveBenchAppId"
@@ -382,15 +381,11 @@ watch(
 
 const selectedBenchForApps = computed(() => selectedBench.value);
 
-const benchAppsWarningMessage = computed(() => {
+const canMutateApps = computed(() => {
   const bench = selectedBenchForApps.value;
-  if (!bench) return null;
-  if (bench.status !== 'running') return 'Start the bench before managing apps.';
-  if (isResourceBusy(bench.id)) return 'App orchestration is currently in progress. Please wait.';
-  return null;
+  if (!bench) return false;
+  return bench.status === 'running' && !isResourceBusy(bench.id);
 });
-
-const canMutateApps = computed(() => benchAppsWarningMessage.value === null);
 
 const normalizeSelection = (selectedIds: readonly string[]): string[] =>
   Array.from(new Set(selectedIds.map((id) => id.trim()).filter(Boolean)));

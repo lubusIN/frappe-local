@@ -7,7 +7,6 @@
             v-model="query"
             type="text"
             placeholder="Search apps…"
-            :disabled="disabled"
             @update:model-value="onSearch"
           >
             <template #prefix>
@@ -23,7 +22,7 @@
             <FormControl
               v-model="categoryFilter"
               type="select"
-              :disabled="disabled || state.loading"
+              :disabled="state.loading"
               :options="categoryOptions"
             />
           </div>
@@ -86,11 +85,8 @@
             <div
               v-for="app in section.apps"
               :key="app.appId"
-              class="group flex items-center gap-3.5 rounded-7 p-3 -mx-3 transition-colors"
-              :class="[
-                app.disabled ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer hover:bg-surface-gray-1'
-              ]"
-              @click="!app.disabled && openAppDetails(app)"
+              class="group flex cursor-pointer items-center gap-3.5 rounded-7 p-3 -mx-3 transition-colors hover:bg-surface-gray-1"
+              @click="openAppDetails(app)"
             >
               <!-- Icon -->
               <img
@@ -156,7 +152,8 @@
                   </Button>
                   <Tooltip
                     v-else
-                    :text="app.compatibilityStatus === 'blocked' ? app.supportText : 'Get app'"
+                    :text="app.compatibilityStatus === 'blocked' ? app.supportText : (disabled ? disabledActionReason : 'Get app')"
+                    :hover-delay="disabled ? 0 : undefined"
                   >
                     <span class="inline-flex">
                       <Button
@@ -185,7 +182,8 @@
                   </Button>
                   <Tooltip
                     v-else
-                    :text="app.compatibilityStatus === 'blocked' ? app.supportText : 'Install app'"
+                    :text="app.compatibilityStatus === 'blocked' ? app.supportText : (disabled ? disabledActionReason : 'Install app')"
+                    :hover-delay="disabled ? 0 : undefined"
                   >
                     <span class="inline-flex">
                       <Button
@@ -537,6 +535,13 @@ const onDetailsPrimaryAction = (eventName: 'add-app' | 'install-app') => {
   detailsDialogOpen.value = false;
   emit(eventName, appId);
 };
+
+const disabledActionReason = computed(() => {
+  if (props.benchStatus && props.benchStatus !== 'running' && props.benchStatus !== 'success') {
+    return 'Start the bench first';
+  }
+  return 'Wait for current operation to finish';
+});
 
 const hasActiveFilters = computed(() => Boolean(query.value.trim() || categoryFilter.value));
 

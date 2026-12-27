@@ -88,6 +88,19 @@
             aria-label="App actions"
             @click.stop
           />
+          <template #item-label="{ item }">
+            <Tooltip
+              v-if="item.disabled && getDisabledItemReason(item)"
+              :text="getDisabledItemReason(item)"
+              side="left"
+              :hover-delay="0"
+            >
+              <span class="pointer-events-auto block w-full cursor-not-allowed">
+                {{ item.label }}
+              </span>
+            </Tooltip>
+            <span v-else>{{ item.label }}</span>
+          </template>
         </Dropdown>
       </div>
     </div>
@@ -114,12 +127,16 @@ import { useEditorStatus, useIpc, useProgressCenter, useResourceTaskState, runAn
 import { useAppHealth } from '@frappe-local/renderer/composables/system/useAppHealth';
 import { toastTask } from '@frappe-local/renderer/composables/ui/toastTask';
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   appIds: string[];
   benchId: string;
   benchStatus?: string;
   context: 'bench' | 'site';
-}>();
+  canRemove?: boolean;
+}>(), {
+  benchStatus: undefined,
+  canRemove: true,
+});
 
 const displayAppIds = computed(() => {
   const resolvedNames = new Set<string>();
@@ -245,6 +262,24 @@ const onUpdateApp = async (appId: string) => {
   });
 };
 
+const getDisabledItemReason = (item: { label?: string; disabled?: boolean }): string => {
+  if (!item.disabled) return '';
+  const devContainerLabel = isWindows.value ? 'VS Code' : 'Dev Container';
+  if (item.label === 'VS Code' && !isEditorInstalled.value) {
+    return 'VS Code is not installed';
+  }
+  if (item.label === devContainerLabel) {
+    if (!isEditorInstalled.value) return 'VS Code is not installed';
+    if (props.benchStatus !== 'running') return 'Start the bench first';
+  }
+  if (item.label === 'Remove' || item.label === 'Uninstall') {
+    return props.benchStatus !== 'running'
+      ? 'Start the bench first'
+      : 'Wait for current operation to finish';
+  }
+  return '';
+};
+
 const getAppOpenOptions = (appId: string) => {
   const editorOptions: Exclude<DropdownItem, { group: string }>[] = [
     {
@@ -294,6 +329,8 @@ const getAppOpenOptions = (appId: string) => {
     },
   });
 
+  const isRemoveDisabled = !props.canRemove || props.benchStatus !== 'running';
+
   return [
     {
       group: 'Open in',
@@ -306,6 +343,7 @@ const getAppOpenOptions = (appId: string) => {
           label: props.context === 'bench' ? 'Remove' : 'Uninstall',
           icon: 'lucide-trash-2',
           theme: 'red' as const,
+          disabled: isRemoveDisabled,
           onClick: () => {
             emit('remove-app', appId);
           },
