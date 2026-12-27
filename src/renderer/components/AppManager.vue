@@ -1,6 +1,9 @@
 <template>
   <section :class="containerClass || 'flex flex-col h-[60vh] gap-1'">
-    <header class="flex flex-col gap-3 mb-3">
+    <header
+      v-if="displayedApps.length > 0 || hasActiveFilters"
+      class="flex flex-col gap-3 mb-3"
+    >
       <div class="flex items-center justify-between gap-2.5">
         <div class="min-w-[140px] flex-1 max-w-xs">
           <FormControl 
@@ -66,6 +69,16 @@
         @click="clearFilters"
       >
         Clear filters
+      </Button>
+      <Button
+        v-else-if="!hasActiveFilters"
+        size="sm"
+        variant="subtle"
+        icon-left="lucide-refresh-cw"
+        :loading="isSyncing"
+        @click="syncCatalog"
+      >
+        Refresh
       </Button>
     </EmptyState>
 

@@ -179,7 +179,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, reactive } from 'vue';
+import { computed, reactive, watch } from 'vue';
 import { Button, FormControl, ScrollArea } from 'frappe-ui';
 import { List, ListCell, ListRow, ListRows } from 'frappe-ui/list';
 import FirstRunGuide, { type FirstRunGuideLink } from '@frappe-local/renderer/components/FirstRunGuide.vue';
@@ -188,8 +188,9 @@ import EmptyState from '@frappe-local/renderer/components/ui/EmptyState.vue';
 import { filterSites } from '@frappe-local/renderer/utils/sites';
 import type { SiteListItem, BenchListItem } from '@frappe-local/shared/core';
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   modelValue: string | undefined;
+  benchFilter?: string;
   sites: SiteListItem[];
   allBenches: BenchListItem[];
   loading: boolean;
@@ -197,9 +198,11 @@ const props = defineProps<{
   updating: boolean;
   error: string | null;
   isResourceBusy: (id: string) => boolean;
-}>();
+}>(), {
+  benchFilter: '',
+});
 
-defineEmits(['update:modelValue', 'select', 'refresh', 'create', 'openExternal']);
+const emit = defineEmits(['update:modelValue', 'update:benchFilter', 'select', 'refresh', 'create', 'openExternal']);
 
 const SELECT_ALL = '__all__';
 
@@ -208,7 +211,14 @@ const siteSetupLinks = computed<FirstRunGuideLink[]>(() => [
   { label: 'Review runtime', to: '/diagnostics' },
 ]);
 
-const filters = reactive({ benchId: '', search: '' });
+const filters = reactive({ benchId: props.benchFilter, search: '' });
+
+watch(
+  () => props.benchFilter,
+  (val) => {
+    filters.benchId = val || '';
+  }
+);
 
 const benchFilterOptions = computed(() => [
   { label: 'All benches', value: SELECT_ALL },
@@ -217,7 +227,11 @@ const benchFilterOptions = computed(() => [
 
 const filterSelection = computed({
   get: () => filters.benchId || SELECT_ALL,
-  set: (value: string) => { filters.benchId = value === SELECT_ALL ? '' : value; },
+  set: (value: string) => {
+    const next = value === SELECT_ALL ? '' : value;
+    filters.benchId = next;
+    emit('update:benchFilter', next);
+  },
 });
 
 const filteredSites = computed(() => filterSites(props.sites, filters));
@@ -225,6 +239,7 @@ const filteredSites = computed(() => filterSites(props.sites, filters));
 const clearFilters = () => {
   filters.benchId = '';
   filters.search = '';
+  emit('update:benchFilter', '');
 };
 
 const getBenchName = (id: string) => {

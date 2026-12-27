@@ -15,9 +15,17 @@
 
     <div
       v-if="displayAppIds.length === 0"
-      class="text-sm text-ink-gray-5"
+      class="flex flex-col items-start gap-3.5 pt-2 text-sm text-ink-gray-5"
     >
-      No apps installed.
+      <span>{{ context === 'site' ? 'No apps installed on this site yet.' : 'No apps added to this bench yet.' }}</span>
+      <Button
+        v-if="showManageButton"
+        variant="subtle"
+        size="xs"
+        icon-left="lucide-plus"
+        label="Add"
+        @click="$emit('manage-apps')"
+      />
     </div>
 
     <div
@@ -133,9 +141,11 @@ const props = withDefaults(defineProps<{
   benchStatus?: string;
   context: 'bench' | 'site';
   canRemove?: boolean;
+  showManageButton?: boolean;
 }>(), {
   benchStatus: undefined,
   canRemove: true,
+  showManageButton: false,
 });
 
 const displayAppIds = computed(() => {
@@ -159,6 +169,7 @@ const displayAppIds = computed(() => {
 
 const emit = defineEmits<{
   (e: 'remove-app', appId: string): void;
+  (e: 'manage-apps'): void;
 }>();
 
 const { getAppInfo, getAppTitle } = useAppCatalog();

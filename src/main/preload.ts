@@ -78,7 +78,7 @@ const rendererBridge: RendererBridge = {
 	syncCatalog: async (apps) => ipcRenderer.invoke(ipcChannels.catalogSync, apps),
 	validateBreweryUrl: async (url) => ipcRenderer.invoke(ipcChannels.catalogValidateBrewery, url),
 	syncBreweryCatalog: async (url) => ipcRenderer.invoke(ipcChannels.catalogSyncBrewery, url),
-	openSiteExternal: async (id) => ipcRenderer.invoke(ipcChannels.sitesOpenExternal, id),
+	openSiteExternal: async (id, pathname) => ipcRenderer.invoke(ipcChannels.sitesOpenExternal, id, pathname),
 
 	subscribeTaskRunnerEvents: async () => ipcRenderer.invoke(ipcChannels.taskRunnerSubscribe),
 	unsubscribeTaskRunnerEvents: async () => ipcRenderer.invoke(ipcChannels.taskRunnerUnsubscribe),

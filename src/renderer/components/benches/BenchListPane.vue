@@ -126,7 +126,7 @@
                     class="truncate text-xs text-ink-gray-5 mt-0.5 pl-4"
                     :title="bench.path"
                   >
-                    {{ formatPath(bench.path) }}
+                    {{ formatShortPath(bench.path) }}
                   </div>
                 </div>
               </ListCell>
@@ -157,6 +157,7 @@ import { Button, FormControl, ScrollArea, Spinner } from 'frappe-ui';
 import { List, ListCell, ListRow, ListRows } from 'frappe-ui/list';
 import StatePanel from '@frappe-local/renderer/components/ui/StatePanel.vue';
 import EmptyState from '@frappe-local/renderer/components/ui/EmptyState.vue';
+import { formatShortPath } from '@frappe-local/renderer/utils/format';
 import type { BenchListItem } from '@frappe-local/shared/core';
 
 const props = defineProps<{
@@ -202,11 +203,6 @@ const filteredBenches = computed(() => {
 const clearFilters = () => {
   filters.status = '';
   filters.search = '';
-};
-
-const formatPath = (path: string) => {
-  if (!path) return '';
-  return path.replace(/^\/Users\/[^/]+/, '~');
 };
 
 defineExpose({ filteredBenches });

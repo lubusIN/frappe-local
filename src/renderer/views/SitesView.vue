@@ -81,6 +81,7 @@
       <SiteListPane
         v-show="showList"
         v-model="selectedSiteId"
+        v-model:bench-filter="benchFilter"
         :sites="sites"
         :all-benches="allBenches"
         :loading="loading"
@@ -106,16 +107,20 @@
         <template v-else>
           <Tabs
             :model-value="activeTab"
-            :tabs="[{ label: 'Overview', value: 'Overview' }, { label: 'Apps', value: 'Apps' }]"
+            :tabs="siteTabs"
             class="flex-1 min-h-0"
             @update:model-value="activeTab = String($event)"
           >
             <template #tab-panel="{ tab }">
               <SiteOverviewTab
-                v-if="tab.label === 'Overview'"
+                v-if="tab.value === 'Overview'"
                 :site="selectedSite"
                 :is-bench-running="isBenchRunning(selectedSite.benchId)"
                 :bench-status="selectedBenchForSiteApps?.status"
+                :bench-name="selectedBenchForSiteApps?.name"
+                :bench-version="selectedBenchForSiteApps?.frappeVersion"
+                :show-start-bench="showFooterStartBench"
+                :tasks="selectedSiteTasks"
                 :updating="updating"
                 :deleting="deleting"
                 :is-busy="isResourceBusy(selectedSite.id)"
@@ -125,13 +130,17 @@
                 @logs="onStatusClick(selectedSite.id)"
                 @reset-status="resetSiteStatus(selectedSite)"
                 @open-external="ipc.openSiteExternal(selectedSite.id)"
+                @open-desk="ipc.openSiteExternal(selectedSite.id, '/app')"
                 @open-folder="openFolder(selectedSite.id)"
                 @open-shell="openShell(selectedSite.id)"
                 @remove-app="onRequestDeactivateSiteApp"
+                @go-to-bench="goToParentBench(selectedSite.benchId)"
+                @start-bench="onStartBenchForSite(selectedSite.benchId)"
+                @manage-apps="activeTab = 'Apps'"
               />
 
               <SiteAppsTab
-                v-else-if="tab.label === 'Apps'"
+                v-else-if="tab.value === 'Apps'"
                 :site="selectedSite"
                 :bench-id="selectedBenchForSiteApps?.id"
                 :bench-status="selectedBenchForSiteApps?.status"
@@ -142,6 +151,19 @@
                 @add-app="onActivateSiteApp"
                 @remove-app="onRequestDeactivateSiteApp"
               />
+
+              <ScrollArea
+                v-else-if="tab.value === 'Activity'"
+                class="h-full"
+              >
+                <div class="mx-auto w-full max-w-4xl px-6 py-5">
+                  <ActivityList
+                    :tasks="selectedSiteTasks"
+                    empty-description="Background tasks for this site (creating, migrating, cleaning cache, or managing apps) will appear here."
+                    @select-task="selectedTaskId = $event"
+                  />
+                </div>
+              </ScrollArea>
             </template>
           </Tabs>
 
@@ -201,7 +223,7 @@
 </template>
 
 <script setup lang="ts">
-import { Badge, Button, Dropdown, PageHeaderBase, PageHeaderTitle, Tabs, toast } from 'frappe-ui';
+import { Badge, Button, Dropdown, PageHeaderBase, PageHeaderTitle, ScrollArea, Tabs, toast } from 'frappe-ui';
 import { computed, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import ConfirmationDialog from '@frappe-local/renderer/components/dialogs/ConfirmationDialog.vue';
@@ -210,6 +232,7 @@ import { usePersistedBoolean, usePersistedSelection, trackSiteCreationToast } fr
 import SiteListPane from '@frappe-local/renderer/components/sites/SiteListPane.vue';
 import SiteOverviewTab from '@frappe-local/renderer/components/sites/SiteOverviewTab.vue';
 import SiteAppsTab from '@frappe-local/renderer/components/sites/SiteAppsTab.vue';
+import ActivityList from '@frappe-local/renderer/components/ui/ActivityList.vue';
 
 import SiteWizardDialog from '@frappe-local/renderer/components/dialogs/SiteWizardDialog.vue';
 import { useIpc, useProgressCenter, useResourceTaskState, runAndWaitForTask } from '@frappe-local/renderer/composables/system';
@@ -314,6 +337,7 @@ const getDisplayLabel = (row: SiteListItem) => {
 };
 
 const selectedSiteId = usePersistedSelection('frappeLocal:selectedSiteId');
+const benchFilter = ref(typeof route.query.benchId === 'string' ? route.query.benchId : '');
 const showList = usePersistedBoolean('frappeLocal:sitesShowList', true);
 const activeTab = usePersistedSelection('frappeLocal:sitesActiveTab');
 
@@ -456,6 +480,44 @@ watch(
   { immediate: true }
 );
 
+const selectFirstSiteForBench = (benchId: string, list: SiteListItem[] = sites.value) => {
+  if (!benchId) return;
+  const benchSites = list.filter((s) => s.benchId === benchId);
+  if (benchSites.length > 0 && !benchSites.some((s) => s.id === selectedSiteId.value)) {
+    selectedSiteId.value = benchSites[0]?.id;
+  }
+};
+
+watch(
+  () => route.query.benchId,
+  (benchId) => {
+    const nextBenchId = typeof benchId === 'string' ? benchId : '';
+    benchFilter.value = nextBenchId;
+    selectFirstSiteForBench(nextBenchId);
+  },
+  { immediate: true }
+);
+
+watch(benchFilter, (nextBenchId) => {
+  const currentQueryBenchId = typeof route.query.benchId === 'string' ? route.query.benchId : '';
+  if (nextBenchId === currentQueryBenchId) return;
+  const nextQuery = { ...route.query };
+  if (nextBenchId) {
+    nextQuery.benchId = nextBenchId;
+  } else {
+    delete nextQuery.benchId;
+  }
+  void router.replace({ query: nextQuery });
+});
+
+watch(
+  () => sites.value,
+  (list) => {
+    selectFirstSiteForBench(benchFilter.value, list);
+  },
+  { immediate: true }
+);
+
 watch(
   () => route.query.siteId,
   (siteId) => {
@@ -472,6 +534,18 @@ const selectedBenchForSiteApps = computed(() => {
   if (!selectedSiteForApps.value) return null;
   return allBenches.value.find((bench) => bench.id === selectedSiteForApps.value?.benchId) ?? null;
 });
+
+const selectedSiteTasks = computed(() => {
+  const site = selectedSite.value;
+  if (!site) return [];
+  return (tasks.value || []).filter((t) => t.resource === 'site' && t.resourceId === site.id);
+});
+
+const siteTabs = [
+  { label: 'Overview', value: 'Overview' },
+  { label: 'Apps', value: 'Apps' },
+  { label: 'Activity', value: 'Activity' },
+];
 
 const activeParentBenchTask = computed(() => {
   const site = selectedSiteForApps.value;

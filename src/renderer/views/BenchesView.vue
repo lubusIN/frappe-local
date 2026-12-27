@@ -106,15 +106,18 @@
         <template v-else>
           <Tabs
             :model-value="activeTab"
-            :tabs="[{ label: 'Overview', value: 'Overview' }, { label: 'Apps', value: 'Apps' }]"
+            :tabs="benchTabs"
             class="flex-1 min-h-0"
             @update:model-value="activeTab = String($event)"
           >
             <template #tab-panel="{ tab }">
               <BenchOverviewTab
-                v-if="tab.label === 'Overview'"
+                v-if="tab.value === 'Overview'"
                 :bench="selectedBench"
                 :health="health"
+                :sites="selectedBenchSites"
+                :tasks="selectedBenchTasks"
+                :update-count="selectedBenchUpdateCount"
                 :updating="updating"
                 :deleting="deleting"
                 :opening-folder="openingFolder"
@@ -129,10 +132,15 @@
                 @open-shell="onOpenBenchShell(selectedBench.id)"
                 @open-editor="openInEditor(selectedBench.id, $event)"
                 @remove-app="onRequestRemoveBenchApp"
+                @add-site="showCreateSiteModal = true"
+                @select-site="onInspectSite"
+                @open-site="ipc.openSiteExternal($event)"
+                @review-updates="showUpdateAppsDialog = true"
+                @manage-apps="activeTab = 'Apps'"
               />
 
               <BenchAppsTab
-                v-else-if="tab.label === 'Apps'"
+                v-else-if="tab.value === 'Apps'"
                 :bench="selectedBench"
                 :can-mutate="canMutateApps"
                 :updating="updating"
@@ -140,29 +148,32 @@
                 @add-app="onAddBenchApp"
                 @remove-app="onRequestRemoveBenchApp"
               />
+
+              <ScrollArea
+                v-else-if="tab.value === 'Activity'"
+                class="h-full"
+              >
+                <div class="mx-auto w-full max-w-4xl px-6 py-5">
+                  <ActivityList
+                    :tasks="selectedBenchTasks"
+                    empty-description="Background tasks for this bench (starting, building, updating, or managing apps) will appear here."
+                    @select-task="selectedTaskId = $event"
+                  />
+                </div>
+              </ScrollArea>
             </template>
           </Tabs>
 
           <!-- Footer Actions Bar -->
           <footer class="flex shrink-0 items-center justify-between gap-2 border-t border-outline-gray-1 px-5 py-3 bg-surface-base">
-            <div class="flex items-center gap-2">
-              <Button
-                variant="subtle"
-                size="sm"
-                :icon-left="'lucide-app-window'"
-                @click="onManageBenchSites(selectedBench.id)"
-              >
-                Go to Sites ({{ getBenchSiteCount(selectedBench.id) }})
-              </Button>
-              <Button
-                variant="subtle"
-                size="sm"
-                :icon-left="'lucide-plus'"
-                @click="showCreateSiteModal = true"
-              >
-                Add Site
-              </Button>
-            </div>
+            <Button
+              variant="subtle"
+              size="sm"
+              :icon-left="'lucide-app-window'"
+              @click="onManageBenchSites(selectedBench.id)"
+            >
+              Go to Sites ({{ getBenchSiteCount(selectedBench.id) }})
+            </Button>
           </footer>
         </template>
       </section>
@@ -247,7 +258,7 @@
 </template>
 
 <script setup lang="ts">
-import { Badge, Button, Dialog, Dropdown, PageHeaderBase, PageHeaderTitle, Tabs, Spinner, toast } from 'frappe-ui';
+import { Badge, Button, Dialog, Dropdown, PageHeaderBase, PageHeaderTitle, ScrollArea, Tabs, Spinner, toast } from 'frappe-ui';
 import { computed, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { toastTask } from '@frappe-local/renderer/composables/ui/toastTask';
@@ -256,6 +267,7 @@ import UpdateAppsDialog from '@frappe-local/renderer/components/dialogs/UpdateAp
 import BenchListPane from '@frappe-local/renderer/components/benches/BenchListPane.vue';
 import BenchOverviewTab from '@frappe-local/renderer/components/benches/BenchOverviewTab.vue';
 import BenchAppsTab from '@frappe-local/renderer/components/benches/BenchAppsTab.vue';
+import ActivityList from '@frappe-local/renderer/components/ui/ActivityList.vue';
 import { useConfirmAction, usePersistedBoolean, usePersistedSelection, trackSiteCreationToast } from '@frappe-local/renderer/composables/ui';
 import { useIpc, useProgressCenter, useResourceTaskState, runAndWaitForTask, useEditorStatus, useDiagnostics } from '@frappe-local/renderer/composables/system';
 import { findAppDependents, useAppCatalog, useBenches, useSites } from '@frappe-local/renderer/composables/data';
@@ -591,6 +603,28 @@ const selectedBenchUpdateCount = computed(() => {
   if (!bench) return 0;
   return countBenchUpdates(bench, (appId) => getAppInfo(appId) as AppUpdateSourceInfo);
 });
+
+const selectedBenchSites = computed(() => {
+  const bench = selectedBench.value;
+  if (!bench) return [];
+  return sites.value.filter((s) => s.benchId === bench.id);
+});
+
+const selectedBenchTasks = computed(() => {
+  const bench = selectedBench.value;
+  if (!bench) return [];
+  return (tasks.value || []).filter((t) => t.resource === 'bench' && t.resourceId === bench.id);
+});
+
+const benchTabs = [
+  { label: 'Overview', value: 'Overview' },
+  { label: 'Apps', value: 'Apps' },
+  { label: 'Activity', value: 'Activity' },
+];
+
+const onInspectSite = (siteId: string) => {
+  router.push({ name: 'sites', query: { siteId } });
+};
 
 const showUpdateAppsDialog = ref(false);
 
