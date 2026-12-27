@@ -2,17 +2,17 @@
   <SettingsDialog
     v-model:open="isShowing"
     v-model:tab="activeTab"
-    size="5xl"
+    size="4xl"
   >
     <template #title>
-      User Preferences
+      Settings
     </template>
     <template #description>
-      Manage your local benches, updates, and runtime settings.
+      Manage local bench, update, and runtime settings.
     </template>
 
     <!-- Sidebar -->
-    <SettingsSidebar>
+    <SettingsSidebar class="frappe-local-settings-sidebar">
       <SettingsNavGroup
         v-for="group in groups"
         :key="group.label"
@@ -50,23 +50,37 @@
         </SettingsPanel>
       </SettingsContent>
 
-      <footer class="flex items-center justify-between shrink-0 border-t border-outline-gray-2 px-6 py-4 bg-surface-gray-1">
-        <div class="text-sm text-ink-gray-5">
+      <footer class="flex items-center justify-between gap-4 shrink-0 border-t border-outline-gray-2 px-6 py-3.5 bg-surface-gray-1">
+        <div class="flex items-center min-w-0 text-xs text-ink-gray-5">
           <span
             v-if="saving"
             class="flex items-center gap-2"
           >
-            <Spinner size="sm" />
-            Saving...
+            <Spinner class="size-3.5" />
+            <span>Saving...</span>
           </span>
           <span
             v-else-if="error"
-            class="text-ink-red-5 truncate max-w-64"
+            class="flex items-center gap-1.5 min-w-0 max-w-md text-ink-red-6"
             :title="error"
           >
-            {{ error }}
+            <span
+              class="lucide-alert-circle size-3.5 shrink-0"
+              aria-hidden="true"
+            />
+            <span class="truncate">{{ error }}</span>
           </span>
-          <span v-else>Changes are saved automatically</span>
+          <span
+            v-else-if="justSaved"
+            class="flex items-center gap-1.5 text-ink-green-6"
+          >
+            <span
+              class="lucide-check size-3.5 shrink-0"
+              aria-hidden="true"
+            />
+            <span>Saved</span>
+          </span>
+          <span v-else>Saved automatically</span>
         </div>
         <Button
           size="sm"
@@ -77,15 +91,29 @@
       </footer>
     </div>
   </SettingsDialog>
+
+  <ConfirmationDialog
+    :open="showSshConfirmation"
+    title="Restart running benches?"
+    :message="sshConfirmationMessage"
+    confirm-label="Save & Restart"
+    @confirm="onConfirmSshSave"
+    @cancel="onCancelSshSave"
+  />
 </template>
 
 <script setup lang="ts">
 import SettingsGeneralTab from '@frappe-local/renderer/components/settings/SettingsGeneralTab.vue';
 import SettingsAdvancedTab from '@frappe-local/renderer/components/settings/SettingsAdvancedTab.vue';
 import SettingsUpdatesTab from '@frappe-local/renderer/components/settings/SettingsUpdatesTab.vue';
+import ConfirmationDialog from '@frappe-local/renderer/components/dialogs/ConfirmationDialog.vue';
 import { Button, SettingsContent, SettingsDialog, SettingsNavGroup, SettingsNavItem, SettingsPanel, SettingsSidebar, Spinner, toast } from 'frappe-ui';
 import { toastTask } from '@frappe-local/renderer/composables/ui/toastTask';
-import { markRaw, computed, onMounted, reactive, ref, watch, type Component } from 'vue';
+import { markRaw, computed, onBeforeUnmount, onMounted, reactive, ref, watch, type Component } from 'vue';
+import type { AvailableTerminal } from '@frappe-local/shared/core';
+import { useSettings } from '@frappe-local/renderer/composables/data';
+import { useAppHealth, useIpc, useSshKeys } from '@frappe-local/renderer/composables/system';
+import { DEFAULT_BREWERY_URL, MIN_PODMAN_MEMORY_MB, type Settings } from '@frappe-local/shared/domain';
 
 interface TabDefinition {
   label: string;
@@ -101,9 +129,11 @@ interface GroupDefinition {
   tabs: TabDefinition[];
 }
 
+const appVersion = __APP_VERSION__;
+
 const groups = computed<GroupDefinition[]>(() => [
   {
-    label: 'User Preferences',
+    label: 'Settings',
     tabs: [
       {
         label: 'General',
@@ -119,6 +149,7 @@ const groups = computed<GroupDefinition[]>(() => [
         },
         events: {
           'update:selectedTerminalOption': (v: string) => (selectedTerminalOption.value = v),
+          'update:field': updateFormField,
           refresh,
           pickStoragePath: onPickStoragePath,
         },
@@ -130,27 +161,27 @@ const groups = computed<GroupDefinition[]>(() => [
         component: markRaw(SettingsAdvancedTab),
         props: {
           form: form.value,
+          loading: loading.value,
+          error: error.value,
           saving: saving.value,
           systemResources,
           isRestartingSsh: isRestartingSsh.value,
           isWindows: isWindows.value,
-          systemResourcesLoaded: systemResourcesLoaded.value,
           currentMemoryMb: currentMemoryMb.value,
           memorySliderValue: memorySliderValue.value,
           memoryHasChanged: memoryHasChanged.value,
           formatMemory,
-          showSshConfirmation: showSshConfirmation.value,
           validatingBrewery: validatingBrewery.value,
           breweryValidationMessage: breweryValidationMessage.value,
           breweryValidationSuccess: breweryValidationSuccess.value,
         },
         events: {
+          refresh,
+          'update:field': updateFormField,
           'update:memorySliderValue': (v: number[]) => (memorySliderValue.value = v),
-          'update:showSshConfirmation': (v: boolean) => (showSshConfirmation.value = v),
           useRecommendedMemory,
+          resetMemory: () => (pendingMemoryMb.value = null),
           applyMemory: onApplyMemory,
-          confirmSshSave: onConfirmSshSave,
-          cancelSshSave: onCancelSshSave,
           resetBrewery: resetToDefaultBrewery,
         },
       },
@@ -161,13 +192,19 @@ const groups = computed<GroupDefinition[]>(() => [
         component: markRaw(SettingsUpdatesTab),
         props: {
           form: form.value,
+          loading: loading.value,
+          error: error.value,
+          appVersion,
           updateMessage: updateMessage.value,
+          updateStatusTone: updateStatusTone.value,
           isUpdateAvailable: isUpdateAvailable.value,
           isCheckingForUpdates: isCheckingForUpdates.value,
           isDownloadingUpdate: isDownloadingUpdate.value,
           formattedLastChecked: formattedLastChecked.value,
         },
         events: {
+          refresh,
+          'update:field': updateFormField,
           checkForUpdates: onCheckForUpdates,
           downloadUpdate: onDownloadUpdate,
         },
@@ -177,12 +214,6 @@ const groups = computed<GroupDefinition[]>(() => [
 ]);
 
 const tabsList = computed(() => groups.value.flatMap((g) => g.tabs));
-
-import type { AvailableTerminal } from '@frappe-local/shared/core';
-import { useSettings } from '@frappe-local/renderer/composables/data';
-import { useAppHealth, useIpc, useSshKeys } from '@frappe-local/renderer/composables/system';
-
-import { DEFAULT_BREWERY_URL, MIN_PODMAN_MEMORY_MB } from '@frappe-local/shared/domain';
 
 const props = defineProps<{
   open: boolean;
@@ -199,6 +230,7 @@ const isCheckingForUpdates = ref(false);
 const isUpdateAvailable = ref(false);
 const isDownloadingUpdate = ref(false);
 const updateMessage = ref<string | null>(null);
+const updateStatusTone = ref<'idle' | 'available' | 'success' | 'error' | 'info'>('idle');
 const lastCheckedAt = ref<string | null>(localStorage.getItem('frappeLocal:lastUpdateCheck'));
 
 const formattedLastChecked = computed(() => {
@@ -212,27 +244,32 @@ const formattedLastChecked = computed(() => {
 const onCheckForUpdates = async () => {
   isCheckingForUpdates.value = true;
   updateMessage.value = null;
+  updateStatusTone.value = 'idle';
   isUpdateAvailable.value = false;
   try {
     const result = await ipc.checkForUpdates();
     lastCheckedAt.value = result.checkedAt;
     localStorage.setItem('frappeLocal:lastUpdateCheck', result.checkedAt);
-    
+
     if (result.status === 'update-available') {
       updateMessage.value = result.message;
+      updateStatusTone.value = 'available';
       isUpdateAvailable.value = true;
-      toast({ title: 'Update Available', text: result.message, icon: 'download' });
+      toast.info('Update Available', { description: result.message });
     } else if (result.status === 'up-to-date') {
-      updateMessage.value = 'No updates available.';
-      toast({ title: 'Up to date', text: 'No updates available.', icon: 'check', iconClasses: 'text-green-600' });
+      updateMessage.value = 'You are on the latest version.';
+      updateStatusTone.value = 'success';
+      toast.success('Up to date', { description: 'No updates available.' });
     } else {
       updateMessage.value = result.message;
-      toast({ title: 'Update Check', text: result.message, icon: 'info' });
+      updateStatusTone.value = 'info';
+      toast.info('Update Check', { description: result.message });
     }
-  } catch (error) {
-    const errorMsg = error instanceof Error ? error.message : 'Failed to check for updates.';
+  } catch (err) {
+    const errorMsg = err instanceof Error ? err.message : 'Failed to check for updates.';
     updateMessage.value = errorMsg;
-    toast({ title: 'Error', text: errorMsg, icon: 'x' });
+    updateStatusTone.value = 'error';
+    toast.error('Error checking for updates', { description: errorMsg });
   } finally {
     isCheckingForUpdates.value = false;
   }
@@ -241,11 +278,15 @@ const onCheckForUpdates = async () => {
 const onDownloadUpdate = async () => {
   isDownloadingUpdate.value = true;
   updateMessage.value = 'Downloading update...';
+  updateStatusTone.value = 'info';
   try {
     await ipc.downloadUpdate();
+    isUpdateAvailable.value = false;
     updateMessage.value = 'Update downloaded and ready to install.';
-  } catch (error) {
-    updateMessage.value = error instanceof Error ? error.message : 'Failed to download update.';
+    updateStatusTone.value = 'success';
+  } catch (err) {
+    updateMessage.value = err instanceof Error ? err.message : 'Failed to download update.';
+    updateStatusTone.value = 'error';
   } finally {
     isDownloadingUpdate.value = false;
   }
@@ -278,21 +319,42 @@ const memoryHasChanged = computed(() => {
   return pendingMemoryMb.value !== null && pendingMemoryMb.value !== form.value.podmanMemoryMb;
 });
 
+const justSaved = ref(false);
+let savedFeedbackTimeout: ReturnType<typeof setTimeout> | null = null;
+
+const markSaved = () => {
+  justSaved.value = true;
+  if (savedFeedbackTimeout) clearTimeout(savedFeedbackTimeout);
+  savedFeedbackTimeout = setTimeout(() => {
+    justSaved.value = false;
+  }, 2500);
+};
+
 const isShowing = computed({
   get: () => props.open,
   set: (val) => {
-    if (!val) emit('close');
+    if (!val) {
+      isCustomTerminalMode.value = false;
+      if (saveTimeout) {
+        clearTimeout(saveTimeout);
+        saveTimeout = null;
+        void onSave();
+      }
+      emit('close');
+    }
   },
 });
 
 const onPickStoragePath = async () => {
   const selectedPath = await ipc.pickBenchFolder();
   if (selectedPath) {
-    form.value.storagePath = selectedPath;
+    updateFormField('storagePath', selectedPath);
   }
 };
 
 const availableTerminals = ref<AvailableTerminal[]>([{ id: 'default', name: 'System Default' }]);
+const terminalsLoaded = ref(false);
+const isCustomTerminalMode = ref(false);
 const terminalOptions = computed(() => [
   ...availableTerminals.value.map((t) => ({ label: t.name, value: t.id })),
   { label: 'Custom...', value: 'custom' },
@@ -300,15 +362,23 @@ const terminalOptions = computed(() => [
 
 const selectedTerminalOption = computed({
   get: () => {
-    const pref = form.value.terminalPreference ?? 'default';
+    if (isCustomTerminalMode.value) return 'custom';
+    const pref = form.value.terminalPreference?.trim() || 'default';
     const exists = availableTerminals.value.some((t) => t.id === pref);
-    return exists ? pref : 'custom';
+    if (exists) return pref;
+    return terminalsLoaded.value ? 'custom' : 'default';
   },
   set: (val: string) => {
-    if (val !== 'custom') {
-      form.value.terminalPreference = val;
-    } else if (availableTerminals.value.some((t) => t.id === form.value.terminalPreference)) {
-      form.value.terminalPreference = '';
+    if (val === 'custom') {
+      isCustomTerminalMode.value = true;
+      const pref = form.value.terminalPreference?.trim() || 'default';
+      if (availableTerminals.value.some((t) => t.id === pref)) {
+        suppressNextAutoSave = true;
+        form.value = { ...form.value, terminalPreference: '' };
+      }
+    } else {
+      isCustomTerminalMode.value = false;
+      form.value = { ...form.value, terminalPreference: val };
     }
   },
 });
@@ -324,14 +394,16 @@ const useRecommendedMemory = (): void => {
 
 const onApplyMemory = async () => {
   if (!memoryHasChanged.value || pendingMemoryMb.value === null) return;
-  
-  form.value.podmanMemoryMb = pendingMemoryMb.value;
-  
+
+  suppressNextAutoSave = true;
+  updateFormField('podmanMemoryMb', pendingMemoryMb.value);
+
   const promise = save().then(() => {
     if (error.value) throw new Error(error.value);
     pendingMemoryMb.value = null;
+    markSaved();
   });
-  
+
   toastTask(promise, {
     loading: 'Updating memory and restarting environment',
     success: 'Memory updated and environment restarted.',
@@ -341,20 +413,38 @@ const onApplyMemory = async () => {
 
 const { showSshConfirmation, pendingSshValue, isRestartingSsh, handleSshToggle, performSshSave } = useSshKeys();
 
+const sshConfirmationMessage = computed(() => {
+  const action = pendingSshValue.value ? 'Enabling' : 'Disabling';
+  return `${action} SSH key sharing will restart all running benches.`;
+});
+
 const validatingBrewery = ref(false);
 const breweryValidationMessage = ref('');
 const breweryValidationSuccess = ref(true);
 
 const resetToDefaultBrewery = () => {
-  form.value.breweryUrl = DEFAULT_BREWERY_URL;
+  updateFormField('breweryUrl', DEFAULT_BREWERY_URL);
   breweryValidationMessage.value = '';
 };
 
 const performSave = async () => {
   await save();
   if (!error.value) {
-    toast.success('Settings saved successfully.');
+    markSaved();
   }
+};
+
+const updateFormField = <K extends keyof Settings>(key: K, value: Settings[K]) => {
+  form.value = {
+    ...form.value,
+    [key]: value,
+  };
+};
+
+const hasNonSshChanges = (): boolean => {
+  if (!originalSettings.value) return true;
+  return JSON.stringify({ ...form.value, shareSshKeys: false }) !==
+    JSON.stringify({ ...originalSettings.value, shareSshKeys: false });
 };
 
 const onSave = async () => {
@@ -373,7 +463,6 @@ const onSave = async () => {
       if (!validation.valid) {
         breweryValidationSuccess.value = false;
         breweryValidationMessage.value = `Validation failed: ${validation.error || 'Could not fetch app catalog from this URL.'}`;
-        validatingBrewery.value = false;
         return;
       }
       breweryValidationSuccess.value = true;
@@ -381,7 +470,6 @@ const onSave = async () => {
     } catch (err) {
       breweryValidationSuccess.value = false;
       breweryValidationMessage.value = `Validation error: ${err instanceof Error ? err.message : String(err)}`;
-      validatingBrewery.value = false;
       return;
     } finally {
       validatingBrewery.value = false;
@@ -389,9 +477,14 @@ const onSave = async () => {
   }
 
   if (originalSettings.value && form.value.shareSshKeys !== originalSettings.value.shareSshKeys) {
-    await handleSshToggle(form.value.shareSshKeys, async () => {
-      await performSave();
-      await performSshSave(form.value.shareSshKeys, false);
+    const newSshValue = form.value.shareSshKeys;
+    await handleSshToggle(newSshValue, async () => {
+      if (hasNonSshChanges()) {
+        await save();
+      }
+      const ok = await performSshSave(newSshValue, false);
+      await refresh();
+      if (ok) markSaved();
     });
   } else {
     await performSave();
@@ -399,16 +492,23 @@ const onSave = async () => {
 };
 
 let saveTimeout: ReturnType<typeof setTimeout> | null = null;
+let suppressNextAutoSave = false;
 
 watch(
   form,
   (newForm) => {
     if (loading.value) return;
+    if (suppressNextAutoSave) {
+      suppressNextAutoSave = false;
+      return;
+    }
+    if (!originalSettings.value) return;
     if (JSON.stringify(newForm) === JSON.stringify(originalSettings.value)) return;
 
     if (saveTimeout) clearTimeout(saveTimeout);
     saveTimeout = setTimeout(() => {
-      onSave();
+      saveTimeout = null;
+      void onSave();
     }, 500);
   },
   { deep: true }
@@ -416,14 +516,21 @@ watch(
 
 const onConfirmSshSave = async () => {
   showSshConfirmation.value = false;
-  await performSave();
-  await performSshSave(pendingSshValue.value, true);
+  if (hasNonSshChanges()) {
+    await save();
+  }
+  const ok = await performSshSave(pendingSshValue.value, true);
+  await refresh();
+  if (ok) markSaved();
 };
 
 const onCancelSshSave = () => {
   showSshConfirmation.value = false;
-  // Revert toggle
-  form.value.shareSshKeys = originalSettings.value?.shareSshKeys ?? false;
+  suppressNextAutoSave = true;
+  form.value = {
+    ...form.value,
+    shareSshKeys: originalSettings.value?.shareSshKeys ?? false,
+  };
 };
 
 onMounted(async () => {
@@ -438,6 +545,8 @@ onMounted(async () => {
     availableTerminals.value = await ipc.getAvailableTerminals();
   } catch {
     availableTerminals.value = [{ id: 'default', name: 'System Default' }];
+  } finally {
+    terminalsLoaded.value = true;
   }
 });
 
@@ -447,13 +556,31 @@ watch(
     if (!resourcesReady || settingsLoading) {
       return;
     }
-    form.value.podmanMemoryMb = configured.value
+    const clampedMemory = configured.value
       ? Math.min(
         Math.max(form.value.podmanMemoryMb, MIN_PODMAN_MEMORY_MB),
         systemResources.totalMemoryMb
       )
       : systemResources.recommendedPodmanMemoryMb;
+    if (form.value.podmanMemoryMb !== clampedMemory) {
+      suppressNextAutoSave = true;
+      form.value.podmanMemoryMb = clampedMemory;
+    }
   },
   { immediate: true }
 );
+
+onBeforeUnmount(() => {
+  if (saveTimeout) clearTimeout(saveTimeout);
+  if (savedFeedbackTimeout) clearTimeout(savedFeedbackTimeout);
+});
 </script>
+
+<style>
+@media (min-width: 640px) {
+  div:has(> .frappe-local-settings-sidebar) {
+    height: min(560px, calc(100vh - 8rem));
+    min-height: 480px;
+  }
+}
+</style>
