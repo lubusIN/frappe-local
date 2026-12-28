@@ -156,9 +156,10 @@
 
     <ConfirmationDialog
       :open="Boolean(pendingCancelTask)"
-      title="Cancel Task"
-      :message="pendingCancelTask ? `Are you sure you want to cancel '${formatTaskTitle(pendingCancelTask.taskName)}'? It will be forcefully aborted, which may leave resources in an inconsistent state.` : ''"
-      confirm-label="Cancel Task"
+      title="Stop Task"
+      :message="pendingCancelTask ? `Stop '${formatTaskTitle(pendingCancelTask.taskName)}'? This may leave resources incomplete.` : ''"
+      cancel-label="Keep Running"
+      confirm-label="Stop Task"
       @confirm="onConfirmCancelTask"
       @cancel="pendingCancelTask = null"
     />

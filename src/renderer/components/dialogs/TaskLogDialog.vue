@@ -315,9 +315,10 @@
 
   <ConfirmationDialog
     :open="showCancelConfirm"
-    title="Cancel Task"
-    message="Are you sure you want to cancel this task? It will be forcefully aborted, which may leave resources in an inconsistent state."
-    confirm-label="Cancel Task"
+    title="Stop Task"
+    message="Stopping this task forcefully may leave resources incomplete."
+    cancel-label="Keep Running"
+    confirm-label="Stop Task"
     @confirm="onCancelTask"
     @cancel="showCancelConfirm = false"
   />
