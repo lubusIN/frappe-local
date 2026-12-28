@@ -46,15 +46,20 @@
           <Badge
             v-if="selectedBench"
             variant="subtle"
+            size="md"
             :theme="getStatusTheme(selectedBench)"
-            class="shrink-0 flex items-center gap-1.5 !text-xs"
+            class="shrink-0"
           >
-            <span>{{ formatStatusLabel(selectedBench) }}</span>
-            <Spinner
+            <template
               v-if="isResourceBusy(selectedBench.id)"
-              size="xs"
-              class="text-current"
-            />
+              #prefix
+            >
+              <i
+                class="lucide-loader-circle size-3 animate-spin"
+                aria-hidden="true"
+              />
+            </template>
+            {{ formatStatusLabel(selectedBench) }}
           </Badge>
         </div>
 
@@ -276,7 +281,7 @@
 </template>
 
 <script setup lang="ts">
-import { Badge, Button, Dialog, Dropdown, PageHeaderBase, PageHeaderTitle, ScrollArea, Tabs, Spinner, toast } from 'frappe-ui';
+import { Badge, Button, Dialog, Dropdown, PageHeaderBase, PageHeaderTitle, ScrollArea, Tabs, toast } from 'frappe-ui';
 import { computed, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { toastTask } from '@frappe-local/renderer/composables/ui/toastTask';

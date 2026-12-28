@@ -46,14 +46,20 @@
           <Badge
             v-if="selectedSite"
             variant="subtle"
+            size="md"
             :theme="getDisplayTheme(selectedSite)"
-            class="shrink-0 flex items-center gap-1.5 !text-xs"
+            class="shrink-0"
           >
-            <span>{{ getDisplayLabel(selectedSite) }}</span>
-            <span
+            <template
               v-if="isResourceBusy(selectedSite.id)"
-              class="inline-block size-2 rounded-full border-[1.5px] border-current border-r-transparent animate-spin"
-            />
+              #prefix
+            >
+              <i
+                class="lucide-loader-circle size-3 animate-spin"
+                aria-hidden="true"
+              />
+            </template>
+            {{ getDisplayLabel(selectedSite) }}
           </Badge>
         </div>
 

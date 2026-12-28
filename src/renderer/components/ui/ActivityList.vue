@@ -98,7 +98,7 @@
         <template v-else-if="column.key === 'state'">
           <TaskStatusBadge
             :status="row.status"
-            size="sm"
+            size="md"
           />
         </template>
 

@@ -9,194 +9,199 @@
         collapsed-width="4.25rem"
         class="border-r border-outline-gray-1 bg-surface-gray-1"
       >
-        <div class="flex h-full flex-col py-2">
-          <!-- Header -->
-          <div
-            class="flex items-center mx-2 p-3 transition-all duration-300 [-webkit-app-region:drag]"
-            :class="[
-              isCollapsed ? 'justify-center' : '',
-              isWinOrLinux ? 'pt-3' : 'pt-8'
-            ]"
-          >
-            <AppLogo />
-            <div 
-              v-if="!isCollapsed"
-              class="flex flex-col ml-3 truncate transition-all duration-300"
+        <TooltipProvider
+          :hover-delay="0"
+          :skip-delay="0"
+        >
+          <div class="flex h-full flex-col py-2">
+            <!-- Header -->
+            <div
+              class="flex items-center mx-2 p-3 transition-all duration-300 [-webkit-app-region:drag]"
+              :class="[
+                isCollapsed ? 'justify-center' : '',
+                isWinOrLinux ? 'pt-3' : 'pt-8'
+              ]"
             >
-              <span class="text-sm-bold leading-tight text-ink-gray-9">Frappe Local</span>
-              <span class="text-xs-medium text-ink-gray-5 leading-tight mt-0.5">v{{ appVersion }}</span>
-            </div>
-          </div>
-
-          <!-- Search -->
-          <div class="px-2 pb-1">
-            <SidebarItem
-              label="Search"
-              icon="lucide-search"
-              @click="openCommandPalette"
-            >
-              <template #suffix>
-                <KeyboardShortcut
-                  combo="Mod+K"
-                  class="mr-1.5"
-                />
-              </template>
-            </SidebarItem>
-          </div>
-
-          <!-- Navigation -->
-          <ScrollArea
-            class="min-h-0 flex-1"
-            viewport-class="px-2"
-          >
-            <div class="flex flex-col gap-0.5 py-0.5">
-              <SidebarItem
-                v-for="item in mainNavItems"
-                :key="item.path"
-                :label="item.label"
-                :icon="navigationIconMap[item.path] || 'lucide-globe'"
-                :route="item.path"
-                :active="item.path === '/sites' ? (route.path === '/' || route.path.startsWith('/sites')) : route.path.startsWith(item.path)"
+              <AppLogo />
+              <div 
+                v-if="!isCollapsed"
+                class="flex flex-col ml-3 truncate transition-all duration-300"
               >
-                <template
-                  v-if="item.path === '/diagnostics' && report"
-                  #suffix
+                <span class="text-sm-bold leading-tight text-ink-gray-9">Frappe Local</span>
+                <span class="text-xs-medium text-ink-gray-5 leading-tight mt-0.5">v{{ appVersion }}</span>
+              </div>
+            </div>
+
+            <!-- Search -->
+            <div class="px-2 pb-1">
+              <SidebarItem
+                label="Search"
+                icon="lucide-search"
+                @click="openCommandPalette"
+              >
+                <template #suffix>
+                  <KeyboardShortcut
+                    combo="Mod+K"
+                    class="mr-1.5"
+                  />
+                </template>
+              </SidebarItem>
+            </div>
+
+            <!-- Navigation -->
+            <ScrollArea
+              class="min-h-0 flex-1"
+              viewport-class="px-2"
+            >
+              <div class="flex flex-col gap-0.5 py-0.5">
+                <SidebarItem
+                  v-for="item in mainNavItems"
+                  :key="item.path"
+                  :label="item.label"
+                  :icon="navigationIconMap[item.path] || 'lucide-globe'"
+                  :route="item.path"
+                  :active="item.path === '/sites' ? (route.path === '/' || route.path.startsWith('/sites')) : route.path.startsWith(item.path)"
                 >
-                  <div class="flex items-center justify-center shrink-0 mr-1.5">
-                    <i
-                      v-if="report.hasCriticalIssues"
-                      class="lucide-x text-red-500 size-[14px]"
+                  <template
+                    v-if="item.path === '/diagnostics' && report"
+                    #suffix
+                  >
+                    <div class="flex items-center justify-center shrink-0 mr-1.5">
+                      <i
+                        v-if="report.hasCriticalIssues"
+                        class="lucide-x text-red-500 size-[14px]"
+                      />
+                      <i
+                        v-else-if="report.hasWarnings"
+                        class="lucide-alert-triangle text-amber-500 size-[14px]"
+                      />
+                      <i
+                        v-else
+                        class="lucide-check text-green-500 size-[14px]"
+                      />
+                    </div>
+                  </template>
+                  <template
+                    v-else-if="getItemCount(item.path) !== null && getItemCount(item.path)! > 0"
+                    #suffix
+                  >
+                    <Badge
+                      variant="ghost"
+                      theme="gray"
+                      :label="String(getItemCount(item.path))"
                     />
-                    <i
-                      v-else-if="report.hasWarnings"
-                      class="lucide-alert-triangle text-amber-500 size-[14px]"
-                    />
-                    <i
-                      v-else
-                      class="lucide-check text-green-500 size-[14px]"
-                    />
+                  </template>
+                </SidebarItem>
+              </div>
+            </ScrollArea>
+
+            <!-- Footer items -->
+            <div class="mt-auto flex flex-col gap-1 px-2">
+              <Alert
+                v-if="!isFrontDoorAvailable"
+                class="mb-2 transition-all duration-300"
+                :class="isCollapsed ? 'hidden' : 'block'"
+                theme="amber"
+                title="Port 80 Unavailable"
+                variant="outline"
+                :dismissible="false"
+              >
+                <template #footer>
+                  <p class="col-span-full -mt-1.5 text-xs text-ink-gray-7 leading-tight">
+                    using port based urls.
+                  </p>
+                </template>
+              </Alert>
+
+              <Alert
+                v-if="updateState !== 'idle'"
+                class="mb-2 transition-all duration-300 bg-surface-base"
+                :class="isCollapsed ? 'hidden' : 'block'"
+                theme="blue"
+                :title="updateState === 'available' ? 'Update Available' : updateState === 'downloading' ? 'Downloading Update...' : 'Update Ready'"
+                variant="outline"
+                :dismissible="updateState === 'available'"
+                @update:dismissed="dismissUpdate"
+              >
+                <template #footer>
+                  <div class="col-span-full -mt-1.5 flex flex-col gap-2">
+                    <p class="text-xs text-ink-gray-7 leading-tight">
+                      v{{ updateVersion }}
+                    </p>
+                    <Button
+                      v-if="updateState === 'available'"
+                      size="xs"
+                      variant="solid"
+                      @click="triggerDownload"
+                    >
+                      Download
+                    </Button>
+                    <Button
+                      v-else-if="updateState === 'downloading'"
+                      size="xs"
+                      variant="subtle"
+                      loading
+                      disabled
+                    >
+                      Downloading...
+                    </Button>
+                    <Button
+                      v-else-if="updateState === 'downloaded'"
+                      size="xs"
+                      variant="subtle"
+                      :loading="isInstalling"
+                      :disabled="isInstalling"
+                      @click="triggerInstall"
+                    >
+                      {{ isInstalling ? 'Restarting...' : 'Restart & Install' }}
+                    </Button>
                   </div>
                 </template>
-                <template
-                  v-else-if="getItemCount(item.path) !== null && getItemCount(item.path)! > 0"
-                  #suffix
+              </Alert>
+
+              <div class="flex flex-col gap-1 border-t border-outline-gray-1 pt-2">
+                <Dropdown
+                  side="top"
+                  align="start"
+                  :offset="6"
+                  :match-trigger-width="!isCollapsed"
+                  :options="appearanceOptions"
                 >
-                  <Badge
-                    variant="ghost"
-                    theme="gray"
-                    :label="String(getItemCount(item.path))"
-                  />
-                </template>
-              </SidebarItem>
-            </div>
-          </ScrollArea>
-
-          <!-- Footer items -->
-          <div class="mt-auto flex flex-col gap-1 px-2">
-            <Alert
-              v-if="!isFrontDoorAvailable"
-              class="mb-2 transition-all duration-300"
-              :class="isCollapsed ? 'hidden' : 'block'"
-              theme="amber"
-              title="Port 80 Unavailable"
-              variant="outline"
-              :dismissible="false"
-            >
-              <template #footer>
-                <p class="col-span-full -mt-1.5 text-xs text-ink-gray-7 leading-tight">
-                  using port based urls.
-                </p>
-              </template>
-            </Alert>
-
-            <Alert
-              v-if="updateState !== 'idle'"
-              class="mb-2 transition-all duration-300 bg-surface-base"
-              :class="isCollapsed ? 'hidden' : 'block'"
-              theme="blue"
-              :title="updateState === 'available' ? 'Update Available' : updateState === 'downloading' ? 'Downloading Update...' : 'Update Ready'"
-              variant="outline"
-              :dismissible="updateState === 'available'"
-              @update:dismissed="dismissUpdate"
-            >
-              <template #footer>
-                <div class="col-span-full -mt-1.5 flex flex-col gap-2">
-                  <p class="text-xs text-ink-gray-7 leading-tight">
-                    v{{ updateVersion }}
-                  </p>
-                  <Button
-                    v-if="updateState === 'available'"
-                    size="xs"
-                    variant="solid"
-                    @click="triggerDownload"
-                  >
-                    Download
-                  </Button>
-                  <Button
-                    v-else-if="updateState === 'downloading'"
-                    size="xs"
-                    variant="subtle"
-                    loading
-                    disabled
-                  >
-                    Downloading...
-                  </Button>
-                  <Button
-                    v-else-if="updateState === 'downloaded'"
-                    size="xs"
-                    variant="subtle"
-                    :loading="isInstalling"
-                    :disabled="isInstalling"
-                    @click="triggerInstall"
-                  >
-                    {{ isInstalling ? 'Restarting...' : 'Restart & Install' }}
-                  </Button>
-                </div>
-              </template>
-            </Alert>
-
-            <div class="flex flex-col gap-1 border-t border-outline-gray-1 pt-2">
-              <Dropdown
-                side="top"
-                align="start"
-                :offset="6"
-                :match-trigger-width="!isCollapsed"
-                :options="appearanceOptions"
-              >
-                <template #trigger="{ open }">
-                  <SidebarItem
-                    label="Appearance"
-                    icon="lucide-sun-moon"
-                    :active="open"
-                  />
-                </template>
-                <template #item-suffix="{ item }">
-                  <i
-                    v-if="item.value === currentTheme"
-                    class="lucide-check size-4 text-ink-gray-7"
-                  />
-                </template>
-              </Dropdown>
-              <SidebarItem
-                label="Settings"
-                icon="lucide-settings"
-                :active="isSettingsOpen"
-                @click="openSettings"
-              />
-              <SidebarItem
-                :label="isCollapsed ? 'Expand' : 'Collapse'"
-                @click="isCollapsed = !isCollapsed"
-              >
-                <template #prefix>
-                  <i
-                    class="lucide-panel-right-open size-4 text-ink-gray-6 transition-transform duration-300 ease-in-out"
-                    :class="{ 'rotate-180': isCollapsed }"
-                  />
-                </template>
-              </SidebarItem>
+                  <template #trigger="{ open }">
+                    <SidebarItem
+                      label="Appearance"
+                      icon="lucide-sun-moon"
+                      :active="open"
+                    />
+                  </template>
+                  <template #item-suffix="{ item }">
+                    <i
+                      v-if="item.value === currentTheme"
+                      class="lucide-check size-4 text-ink-gray-7"
+                    />
+                  </template>
+                </Dropdown>
+                <SidebarItem
+                  label="Settings"
+                  icon="lucide-settings"
+                  :active="isSettingsOpen"
+                  @click="openSettings"
+                />
+                <SidebarItem
+                  :label="isCollapsed ? 'Expand' : 'Collapse'"
+                  @click="isCollapsed = !isCollapsed"
+                >
+                  <template #prefix>
+                    <i
+                      class="lucide-panel-right-open size-4 text-ink-gray-6 transition-transform duration-300 ease-in-out"
+                      :class="{ 'rotate-180': isCollapsed }"
+                    />
+                  </template>
+                </SidebarItem>
+              </div>
             </div>
           </div>
-        </div>
+        </TooltipProvider>
       </Sidebar>
     </template>
 
@@ -352,7 +357,7 @@
 </template>
 
 <script setup lang="ts">
-import { Alert, Badge, Button, DesktopShell, Dropdown, KeyboardShortcut, ScrollArea, Sidebar, SidebarItem, toast, LoadingIndicator, useKeyboardShortcut } from 'frappe-ui';
+import { Alert, Badge, Button, DesktopShell, Dropdown, KeyboardShortcut, ScrollArea, Sidebar, SidebarItem, TooltipProvider, toast, LoadingIndicator, useKeyboardShortcut } from 'frappe-ui';
 import type { DropdownOption } from 'frappe-ui';
 import { computed, onMounted, ref, watch } from 'vue';
 import { RouterView, useRoute, useRouter } from 'vue-router';
@@ -665,6 +670,10 @@ onMounted(async () => {
 </script>
 
 <style scoped>
+:deep([data-slot='sidebar'] [data-slot='sidebar-item'][data-state='inactive']:hover) {
+  @apply bg-surface-gray-3;
+}
+
 :deep([data-slot='sidebar'][data-state='collapsed'] [data-slot='sidebar-item']) {
   width: 2.25rem;
   height: 2.25rem;
@@ -675,6 +684,12 @@ onMounted(async () => {
 :deep([data-slot='sidebar'][data-state='collapsed'] [data-slot='sidebar-item'] > button) {
   justify-content: center;
   padding-inline: 0;
+}
+
+:deep([data-slot='sidebar'][data-state='collapsed'] [data-slot='sidebar-item'] > a > span:first-child),
+:deep([data-slot='sidebar'][data-state='collapsed'] [data-slot='sidebar-item'] > button > span:first-child) {
+  width: 100%;
+  height: 100%;
 }
 
 :deep([data-slot='sidebar'][data-state='collapsed'] [data-slot='sidebar-item'] > a > span:last-child),

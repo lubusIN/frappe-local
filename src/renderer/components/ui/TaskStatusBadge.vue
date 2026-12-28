@@ -5,7 +5,7 @@
     variant="outline"
     :theme="resolvedTheme"
   >
-    <span class="inline-flex items-center gap-1.5">
+    <template #prefix>
       <i
         v-if="status === 'running' || status === 'cancelling'"
         class="lucide-loader-circle size-3 animate-spin"
@@ -23,8 +23,8 @@
         :class="dotClass"
         aria-hidden="true"
       />
-      <span>{{ resolvedLabel }}</span>
-    </span>
+    </template>
+    {{ resolvedLabel }}
   </Badge>
 </template>
 

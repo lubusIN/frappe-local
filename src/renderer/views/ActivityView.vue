@@ -12,10 +12,13 @@
           variant="subtle"
           class="shrink-0"
         >
-          <span class="flex items-center gap-1.5">
-            <i class="lucide-loader-circle size-3 animate-spin" />
-            <span>{{ statusCounts.active }} active</span>
-          </span>
+          <template #prefix>
+            <i
+              class="lucide-loader-circle size-3 animate-spin"
+              aria-hidden="true"
+            />
+          </template>
+          {{ statusCounts.active }} active
         </Badge>
       </div>
       <div
