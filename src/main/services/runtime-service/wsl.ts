@@ -17,7 +17,7 @@ export const isWslInstalled = async (): Promise<boolean> => {
 export const installWslTask = async (context: TaskExecutionContext): Promise<void> => {
   if (process.platform !== 'win32') return;
 
-  context.startStep('wsl-install', 'Installing Windows Subsystem for Linux (WSL2)');
+  context.startStep('wsl-install', 'Install WSL2');
   context.log('info', 'Preparing WSL installation...', 'wsl-install');
 
   const crypto = await import('node:crypto');

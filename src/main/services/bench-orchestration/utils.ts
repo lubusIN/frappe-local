@@ -542,7 +542,7 @@ export const restartBenchProcesses = async (
   },
   context?: import('@frappe-local/main/services').TaskExecutionContext
 ) => {
-  if (context) context.startStep('restart', 'Restarting bench processes');
+  if (context) context.startStep('restart', 'Restart bench');
   
   // Kill existing honcho/bench start process
   await execPromise(

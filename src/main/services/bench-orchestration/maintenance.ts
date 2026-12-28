@@ -21,11 +21,11 @@ export const orchestrateBenchBuild = (bench: Bench): void => {
     },
     run: async (context) => {
       try {
-        context.startStep('runtime', 'Ensuring container runtime is available');
+        context.startStep('runtime', 'Check runtime');
         await ensureRuntimeRunning((msg) => context.log('info', msg, 'runtime'));
         context.completeStep('runtime', 'Container runtime is ready');
 
-        context.startStep('build', 'Running bench build');
+        context.startStep('build', 'Build bench');
         const projectName = getComposeProjectName(bench.id);
         const args = composeBenchArgs(projectName, ['build']);
 
@@ -65,7 +65,7 @@ export const orchestrateBenchCleaning = (
     cancellableAfterMs: TASK_CANCELLABLE_AFTER_MS,
     run: async (context) => {
       try {
-        context.startStep('scan', 'Scanning for sites');
+        context.startStep('scan', 'Scan sites');
 
         // 1. Get sites from DB
         let allSites = await sitesRepo.findAll();
@@ -107,7 +107,7 @@ export const orchestrateBenchCleaning = (
         context.completeStep('scan', `Found ${sitesToClean.length} sites`);
 
         // Re-verify bench state before proceeding with cleanup to avoid race conditions
-        context.startStep('verify', 'Verifying bench consistency');
+        context.startStep('verify', 'Verify bench');
         const updatedSites = await sitesRepo.findAll();
         const reVerifyDbSites = updatedSites.filter(s => s.benchId === bench.id).map(s => s.name);
 
@@ -125,7 +125,7 @@ export const orchestrateBenchCleaning = (
         allSites = await sitesRepo.findAll();
 
         for (const siteName of sitesToClean) {
-          context.startStep('drop', `Dropping site ${siteName}`);
+          context.startStep('drop', `Drop ${siteName}`);
 
           const args = composeBenchArgs(projectName, [
             'drop-site',

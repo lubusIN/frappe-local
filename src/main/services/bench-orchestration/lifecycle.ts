@@ -87,7 +87,7 @@ const cleanupFailedBenchStartOrStop = async (
 ) => {
   try {
     if (!context.signal.aborted) {
-      context.startStep(stepId, 'Forcefully stopping bench to ensure clean state');
+      context.startStep(stepId, 'Force stop bench');
     }
     const command = getBinaryPath('docker-compose');
     const projectName = getComposeProjectName(bench.id);
@@ -151,7 +151,7 @@ export const orchestrateBenchStart = (
     run: async (context) => {
       try {
         // Precondition checks
-        context.startStep('validation', 'Validating bench configuration');
+        context.startStep('validation', 'Validate config');
 
         if (!bench.path) {
           throw new Error(`Bench path is not configured for ${bench.name}`);
@@ -165,7 +165,7 @@ export const orchestrateBenchStart = (
 
         context.log('info', `Orchestrating ${isRestart ? 'restart' : 'start'} for bench ${bench.name} (${bench.id})`);
 
-        context.startStep('runtime', 'Checking podman status');
+        context.startStep('runtime', 'Check runtime');
         const isRuntimeReady = await ensureRuntimeRunning((msg) => context.log('info', msg, 'runtime'));
         if (!isRuntimeReady) {
           throw new Error(
@@ -175,7 +175,7 @@ export const orchestrateBenchStart = (
         }
         context.completeStep('runtime', 'Podman is ready');
 
-        context.startStep('env', 'Generating docker-compose configuration');
+        context.startStep('env', 'Generate compose config');
         const benchWithPort = await resolveAndPersistBenchPort(bench, benchesRepo, context, !isRestart);
         const localVolumes = await getLocalAppVolumes(bench.apps, customAppsRepo);
         context.log('info', `Configuring HTTP port: ${benchWithPort.httpPort ?? DEFAULT_HTTP_PORT}`, 'env');
@@ -197,7 +197,7 @@ export const orchestrateBenchStart = (
         const commonArgs = benchComposeArgs(projectName, composePath);
         const runtimeEnv = await getRuntimeEnv();
 
-        context.startStep('start', isRestart ? 'Restarting containers' : 'Starting containers');
+        context.startStep('start', isRestart ? 'Restart containers' : 'Start containers');
         const upArgs = [
           ...commonArgs,
           'up', '-d',
@@ -329,7 +329,7 @@ export const orchestrateBenchStop = (
       try {
         await benchesRepo.update(bench.id, { status: 'queued' });
 
-        context.startStep('stop', 'Stopping bench containers');
+        context.startStep('stop', 'Stop containers');
         const command = getBinaryPath('docker-compose');
         const projectName = getComposeProjectName(bench.id);
         const args = ['-p', projectName, 'stop', '--timeout', '20'];

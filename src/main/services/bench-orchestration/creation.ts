@@ -48,7 +48,7 @@ export const orchestrateBenchCreation = (
 
   const cleanupFailedBenchCreate = async (context: TaskExecutionContext) => {
     try {
-      context.startStep('cleanup', 'Cleaning up partial bench resources');
+      context.startStep('cleanup', 'Clean up');
 
       if (attemptedCreateAppInstalls.length > 0) {
         await cleanupBenchAppArtifacts(bench.path, attemptedCreateAppInstalls, context, 'cleanup');
@@ -103,7 +103,7 @@ export const orchestrateBenchCreation = (
         await benchesRepo.update(bench.id, { status: 'queued' });
 
         failingStepId = 'runtime';
-        context.startStep('runtime', `Checking podman status`);
+        context.startStep('runtime', 'Check runtime');
         const isRuntimeReady = await ensureRuntimeRunning((msg) => context.log('info', msg, 'runtime'));
         if (!isRuntimeReady) {
           throw new Error(
@@ -116,7 +116,7 @@ export const orchestrateBenchCreation = (
 
         // The host directory stores compose/devcontainer metadata. Bench itself is
         // initialized in the mounted workspace (a named volume on Windows).
-        context.startStep('init', `Initializing bench directory at ${bench.path}`);
+        context.startStep('init', 'Initialize directory');
         if (!fs.existsSync(bench.path)) {
           context.log('info', `Creating directory: ${bench.path}`, 'init');
           fs.mkdirSync(bench.path, { recursive: true });
@@ -125,7 +125,7 @@ export const orchestrateBenchCreation = (
         }
         context.completeStep('init', 'Bench directory initialized');
 
-        context.startStep('env', 'Generating docker-compose configuration');
+        context.startStep('env', 'Generate compose config');
         const benchWithPort = await resolveAndPersistBenchPort(bench, benchesRepo, context, true);
         const localVolumes = await getLocalAppVolumes(bench.apps ?? [], customAppsRepo);
         context.log('info', `Configuring HTTP port: ${benchWithPort.httpPort ?? DEFAULT_HTTP_PORT}`, 'env');
@@ -142,12 +142,12 @@ export const orchestrateBenchCreation = (
         const commonArgs = benchComposeArgs(projectName, composePath);
         const runtimeEnv = await getRuntimeEnv();
 
-        context.startStep('pull', 'Pulling images');
+        context.startStep('pull', 'Pull images');
         failingStepId = 'pull';
         await execPromise(command, [...commonArgs, 'pull'], bench.path, (out) => context.log('info', out, 'pull'), runtimeEnv, { idleTimeout: IDLE_TIMEOUT_MS, maxTimeout: MAX_WALL_CLOCK_MS });
         context.completeStep('pull', 'Images pulled');
 
-        context.startStep('start', 'Starting bench containers');
+        context.startStep('start', 'Start containers');
         failingStepId = 'start';
         const upArgs = [...commonArgs, 'up', '-d', '--remove-orphans'];
         const { code, stderr, stdout } = await execPromise(
@@ -169,7 +169,7 @@ export const orchestrateBenchCreation = (
 
         context.completeStep('start', 'Containers started');
 
-        context.startStep('setup', 'Setting up Frappe bench');
+        context.startStep('setup', 'Setup bench');
         failingStepId = 'setup';
         const branch = resolveBenchBranch(bench.frappeVersion);
         const initArgs = composeBenchArgs(projectName, ['init', '--frappe-branch', branch, '--skip-redis-config-generation', '--ignore-exist', '.']);
@@ -272,7 +272,7 @@ export const orchestrateBenchCreation = (
           });
         }
 
-        context.startStep('run', 'Starting bench processes');
+        context.startStep('run', 'Start bench');
         failingStepId = 'run';
         await execPromise(
           command,
@@ -287,7 +287,7 @@ export const orchestrateBenchCreation = (
         await benchesRepo.update(bench.id, { status: 'running', apps: finalApps });
 
         if (siteCreationOptions && siteCreationOptions.siteName) {
-          context.startStep('site-queue', `Queueing initial site creation for ${siteCreationOptions.siteName}`);
+          context.startStep('site-queue', 'Queue site creation');
 
           try {
             await orchestrateSiteCreation(

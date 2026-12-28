@@ -23,7 +23,7 @@ export const executeSiteCommand = async (
     timeout: { idleTimeout?: number; maxTimeout?: number };
   }
 ) => {
-  context.startStep('runtime', 'Ensuring container runtime is available');
+  context.startStep('runtime', 'Check runtime');
   await ensureRuntimeRunning((msg) => context.log('info', msg, 'runtime'));
   context.completeStep('runtime', 'Container runtime is ready');
 

@@ -118,7 +118,7 @@
                     :running="isTaskActive(row)"
                     :show-label="false"
                     size-class="text-xs"
-                    :color-class="isTaskActive(row) ? 'tabular-nums text-ink-blue-3' : 'tabular-nums text-ink-gray-5'"
+                    :color-class="isTaskActive(row) ? 'tabular-nums text-ink-blue-6' : 'tabular-nums text-ink-gray-5'"
                   />
                 </template>
               </span>
@@ -140,9 +140,14 @@
                 variant="ghost"
                 theme="red"
                 size="sm"
-                icon="lucide-square"
+                aria-label="Cancel task"
                 @click="requestCancelTask(row)"
-              />
+              >
+                <span
+                  class="block size-2.5 rounded-[2px] bg-current"
+                  aria-hidden="true"
+                />
+              </Button>
             </Tooltip>
           </div>
         </template>

@@ -8,7 +8,7 @@
     :errors="wizardErrors"
     :creating="creating"
     :loading="loading"
-    submit-label="Create site"
+    submit-label="Create"
     @update:open="$emit('update:open', $event)"
     @close="onCloseSiteWizard"
     @next="onNextStep"

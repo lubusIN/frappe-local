@@ -779,7 +779,7 @@ export const orchestrateBenchAppChanges = (
     if (attemptedInstallAppIds.length > 0) {
       try {
         if (!context.signal.aborted) {
-          context.startStep('rollback-apps', 'Restoring bench after failed app installation');
+          context.startStep('rollback-apps', 'Rollback apps');
         }
 
         if (recoveryEnv) {
@@ -886,7 +886,7 @@ export const orchestrateBenchAppChanges = (
           }
         }
 
-        context.startStep('runtime', 'Checking podman status');
+        context.startStep('runtime', 'Check runtime');
         const runtimeReady = await ensureRuntimeRunning((msg) => context.log('info', msg, 'runtime'));
         if (!runtimeReady) {
           throw new Error(
@@ -909,7 +909,7 @@ export const orchestrateBenchAppChanges = (
         const commonArgs = benchComposeArgs(projectName, composePath);
         const runtimeEnv = await getRuntimeEnv();
 
-        context.startStep('bench-service', 'Ensuring bench containers are running');
+        context.startStep('bench-service', 'Ensure containers');
         const serviceResult = await execPromise(
           command,
           [...commonArgs, 'up', '-d', '--force-recreate', '--remove-orphans', 'frappe'],
@@ -933,7 +933,7 @@ export const orchestrateBenchAppChanges = (
         // Temporarily pause background bench processes (watch, workers, web) to free up the 4GB VM memory
         // and avoid file lock collisions during yarn install and bench build.
         try {
-          context.startStep('pause-bench', 'Pausing background processes to free memory');
+          context.startStep('pause-bench', 'Pause bench');
           const pauseResult = await execPromise(
             command,
             composeExecArgs(projectName, 'frappe', ['pkill', '-f', 'honcho']),
@@ -982,7 +982,7 @@ export const orchestrateBenchAppChanges = (
         }
 
         if (delta.remove.length > 0) {
-          context.startStep('remove-apps', `Removing ${delta.remove.length} app${delta.remove.length === 1 ? '' : 's'}`);
+          context.startStep('remove-apps', `Remove ${delta.remove.length} app${delta.remove.length === 1 ? '' : 's'}`);
           const customAppsList = customAppsRepo?.findAll ? await customAppsRepo.findAll() : [];
           const removedAppSlugs: string[] = [];
 
@@ -1036,7 +1036,7 @@ export const orchestrateBenchAppChanges = (
         if (recoveryEnv) {
           try {
             if (!context.signal.aborted) {
-              context.startStep('resume-bench', 'Restarting background bench processes');
+              context.startStep('resume-bench', 'Restart bench');
             }
             const restartResult = await execPromise(
               recoveryEnv.command,

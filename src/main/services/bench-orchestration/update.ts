@@ -41,7 +41,7 @@ export const orchestrateBenchUpdate = (
       const projectName = getComposeProjectName(bench.id);
 
       // 1. Verify runtime
-      context.startStep('ensure-runtime', 'Checking Podman runtime status...');
+      context.startStep('ensure-runtime', 'Check runtime');
       const runtimeReady = await ensureRuntimeRunning((msg) => context.log('info', msg, 'ensure-runtime'));
       if (!runtimeReady) {
         throw new Error(getLastRuntimeError() || 'Podman runtime is not available.');
@@ -49,7 +49,7 @@ export const orchestrateBenchUpdate = (
       context.completeStep('ensure-runtime', 'Runtime is ready.');
 
       // 2. Plan update order (frappe first, then dependencies)
-      context.startStep('resolve-order', 'Resolving update order and checking compatibility...');
+      context.startStep('resolve-order', 'Resolve updates');
       const customAppsList = customAppsRepo?.findAll ? await customAppsRepo.findAll() : [];
       const installedMetaBefore = readBenchInstalledAppsMeta(bench.path);
       const currentFrappeVersion = installedMetaBefore.frappe?.version ?? bench.frappeVersion;
@@ -101,7 +101,7 @@ export const orchestrateBenchUpdate = (
       context.completeStep('resolve-order', `Planned update for ${updateSlugs.length} app(s).`);
 
       // 3. Update each app sequentially with git pull --ff-only
-      context.startStep('update-apps', `Updating ${updateSlugs.length} app(s)...`);
+      context.startStep('update-apps', `Update ${updateSlugs.length} app${updateSlugs.length === 1 ? '' : 's'}`);
       for (const [index, appSlug] of updateSlugs.entries()) {
         const appDir = path.join(bench.path, 'apps', appSlug);
         if (!fs.existsSync(appDir)) {
@@ -167,7 +167,7 @@ export const orchestrateBenchUpdate = (
       context.completeStep('update-apps', `Updated ${updateSlugs.length} app(s).`);
 
       // 4. Migrate ready sites on this bench
-      context.startStep('migrate-sites', 'Checking ready sites for migration...');
+      context.startStep('migrate-sites', 'Migrate sites');
       const allSites = await sitesRepo.findAll();
       const readySites = allSites.filter((s) => s.benchId === bench.id && s.status === 'ready');
       for (const site of readySites) {

@@ -519,7 +519,7 @@ const stepGroups = computed(() => {
 
   for (const log of logs) {
     const targetStepId = log.stepId || (log.type === 'task.queued' || log.type === 'task.started' ? 'init' : 'general');
-    const targetStepName = log.stepName || (targetStepId === 'init' ? 'Setup task' : formatTaskTitle(props.task?.taskName || 'Execution Output'));
+    const targetStepName = log.stepName || (targetStepId === 'init' ? 'Setup' : formatTaskTitle(props.task?.taskName || 'Execution Output'));
 
     if (!currentGroup || (log.stepId && currentGroup.id !== log.stepId) || (log.type === 'task.step.started' && currentGroup.id !== log.stepId)) {
       let existing = groups.find((g) => g.id === targetStepId);
