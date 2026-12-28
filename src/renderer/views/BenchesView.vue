@@ -405,11 +405,23 @@ watch(
   { immediate: true }
 );
 
+const lastHandledCreatedBenchId = ref<string | null>(null);
+
 watch(
-  () => route.query.benchId,
-  (benchId) => {
+  () => [route.query.benchId, route.query.created, route.query.benchName] as const,
+  ([benchId, created, benchName]) => {
     if (typeof benchId === 'string' && benchId && benches.value.some((b) => b.id === benchId)) {
       selectedBenchId.value = benchId;
+    }
+
+    if (created === '1' && typeof benchId === 'string' && benchId && lastHandledCreatedBenchId.value !== benchId) {
+      lastHandledCreatedBenchId.value = benchId;
+      const resolvedName = benches.value.find((b) => b.id === benchId)?.name
+        || (typeof benchName === 'string' && benchName ? benchName : benchId);
+      void router.replace({ path: '/benches', query: { benchId } });
+      queueMicrotask(() => {
+        void onBenchCreated({ id: benchId, name: resolvedName } as BenchListItem);
+      });
     }
   },
   { immediate: true }

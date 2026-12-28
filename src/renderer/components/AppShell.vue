@@ -456,7 +456,7 @@ const onQuickSiteCreated = (site: SiteListItem) => {
 
 const onQuickBenchCreated = (bench: BenchListItem) => {
   void refreshBenches(true);
-  void router.push({ path: '/benches', query: { benchId: bench.id } });
+  void router.push({ path: '/benches', query: { benchId: bench.id, created: '1', benchName: bench.name } });
 };
 
 const onQuickCustomAppEnqueued = () => {

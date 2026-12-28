@@ -370,7 +370,7 @@ const showCreateBenchModal = ref(false);
 
 const onBenchCreated = (bench: BenchListItem) => {
   void refreshBenches(true);
-  void router.push({ path: '/benches', query: { benchId: bench.id } });
+  void router.push({ path: '/benches', query: { benchId: bench.id, created: '1', benchName: bench.name } });
 };
 
 onMounted(() => {
