@@ -9,9 +9,13 @@ const getRuntimeEnvMock = vi.fn();
 const enqueueMock = vi.fn();
 const updateSiteMock = vi.fn();
 
-vi.mock('../../../src/main/utils/exec', () => ({
-  execPromise: (...args: unknown[]) => execPromiseMock(...args),
-}));
+vi.mock('../../../src/main/utils/exec', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../src/main/utils/exec')>();
+  return {
+    ...actual,
+    execPromise: (...args: unknown[]) => execPromiseMock(...args),
+  };
+});
 
 vi.mock('../../../src/main/utils/binaries', () => ({
   getBinaryPath: (...args: unknown[]) => getBinaryPathMock(...args),

@@ -232,33 +232,37 @@ export class TaskRunner {
     }
 
     this.activeTaskId = nextTaskId;
-    this.updateTask(nextTaskId, {
-      status: 'running',
-      startedAt: now(),
-    });
-
-    this.emit({
-      taskId: nextTaskId,
-      taskName: task.name,
-      ...(task.resource ? { resource: task.resource } : {}),
-      type: 'task.started',
-      status: 'running',
-      stepId: null,
-      stepName: null,
-      message: `${task.name} started.`,
-      timestamp: now(),
-      logLevel: null,
-      errorCode: null,
-      cancellable: task.cancellable,
-      cancellableAfterMs: task.cancellableAfterMs,
-    });
-
     try {
+      this.updateTask(nextTaskId, {
+        status: 'running',
+        startedAt: now(),
+      });
+
+      this.emit({
+        taskId: nextTaskId,
+        taskName: task.name,
+        ...(task.resource ? { resource: task.resource } : {}),
+        type: 'task.started',
+        status: 'running',
+        stepId: null,
+        stepName: null,
+        message: `${task.name} started.`,
+        timestamp: now(),
+        logLevel: null,
+        errorCode: null,
+        cancellable: task.cancellable,
+        cancellableAfterMs: task.cancellableAfterMs,
+      });
+
       await taskSignalStorage.run(
         task.controller.signal,
         () => task.run(this.createExecutionContext(nextTaskId))
       );
-      this.finishTask(nextTaskId, 'success', `${task.name} completed successfully.`);
+      if (task.controller.signal.aborted) {
+        this.finishTask(nextTaskId, 'cancelled', 'Task was cancelled.', null, cancellationErrorCode);
+      } else {
+        this.finishTask(nextTaskId, 'success', `${task.name} completed successfully.`);
+      }
     } catch (error) {
       const wasCancelled = task.controller.signal.aborted;
       const finalStatus = wasCancelled ? 'cancelled' : 'failure';
@@ -277,7 +281,7 @@ export class TaskRunner {
           await task.onCancel(cleanupContext);
           cleanupContext.log('info', 'Cancellation cleanup routine completed.');
         } catch (cleanupError) {
-          this.emitTaskEvent(nextTaskId, 'task.step.completed', 'cancelling', {
+          this.emitTaskEvent(nextTaskId, 'task.log', 'cancelling', {
             stepId: null,
             stepName: null,
             message: `Cleanup failed: ${cleanupError}`,
@@ -431,7 +435,11 @@ export class TaskRunner {
     }
 
     this.listeners.forEach((listener) => {
-      listener(event);
+      try {
+        listener(event);
+      } catch {
+        // Isolate listener errors so one faulty subscriber cannot stall the queue or sibling listeners.
+      }
     });
   }
 

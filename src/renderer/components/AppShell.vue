@@ -69,15 +69,18 @@
                     <div class="flex items-center justify-center shrink-0 mr-1.5">
                       <i
                         v-if="report.hasCriticalIssues"
-                        class="lucide-x text-red-500 size-[14px]"
+                        class="lucide-x text-ink-red-5 size-[14px]"
+                        aria-hidden="true"
                       />
                       <i
                         v-else-if="report.hasWarnings"
-                        class="lucide-alert-triangle text-amber-500 size-[14px]"
+                        class="lucide-alert-triangle text-ink-amber-5 size-[14px]"
+                        aria-hidden="true"
                       />
                       <i
                         v-else
-                        class="lucide-check text-green-500 size-[14px]"
+                        class="lucide-check text-ink-green-5 size-[14px]"
+                        aria-hidden="true"
                       />
                     </div>
                   </template>
@@ -103,15 +106,9 @@
                 :class="isCollapsed ? 'hidden' : 'block'"
                 theme="amber"
                 title="Port 80 Unavailable"
-                variant="outline"
+                description="Using port-based URLs."
                 :dismissible="false"
-              >
-                <template #footer>
-                  <p class="col-span-full -mt-1.5 text-xs text-ink-gray-7 leading-tight">
-                    using port based urls.
-                  </p>
-                </template>
-              </Alert>
+              />
 
               <Alert
                 v-if="updateState !== 'idle'"
@@ -119,43 +116,38 @@
                 :class="isCollapsed ? 'hidden' : 'block'"
                 theme="blue"
                 :title="updateState === 'available' ? 'Update Available' : updateState === 'downloading' ? 'Downloading Update...' : 'Update Ready'"
-                variant="outline"
+                :description="updateVersion ? `v${updateVersion}` : undefined"
                 :dismissible="updateState === 'available'"
-                @update:dismissed="dismissUpdate"
+                @dismiss="dismissUpdate"
               >
-                <template #footer>
-                  <div class="col-span-full -mt-1.5 flex flex-col gap-2">
-                    <p class="text-xs text-ink-gray-7 leading-tight">
-                      v{{ updateVersion }}
-                    </p>
-                    <Button
-                      v-if="updateState === 'available'"
-                      size="xs"
-                      variant="solid"
-                      @click="triggerDownload"
-                    >
-                      Download
-                    </Button>
-                    <Button
-                      v-else-if="updateState === 'downloading'"
-                      size="xs"
-                      variant="subtle"
-                      loading
-                      disabled
-                    >
-                      Downloading...
-                    </Button>
-                    <Button
-                      v-else-if="updateState === 'downloaded'"
-                      size="xs"
-                      variant="subtle"
-                      :loading="isInstalling"
-                      :disabled="isInstalling"
-                      @click="triggerInstall"
-                    >
-                      {{ isInstalling ? 'Restarting...' : 'Restart & Install' }}
-                    </Button>
-                  </div>
+                <template #actions>
+                  <Button
+                    v-if="updateState === 'available'"
+                    size="xs"
+                    variant="solid"
+                    @click="triggerDownload"
+                  >
+                    Download
+                  </Button>
+                  <Button
+                    v-else-if="updateState === 'downloading'"
+                    size="xs"
+                    variant="subtle"
+                    loading
+                    disabled
+                  >
+                    Downloading...
+                  </Button>
+                  <Button
+                    v-else-if="updateState === 'downloaded'"
+                    size="xs"
+                    variant="subtle"
+                    :loading="isInstalling"
+                    :disabled="isInstalling"
+                    @click="triggerInstall"
+                  >
+                    {{ isInstalling ? 'Restarting...' : 'Restart & Install' }}
+                  </Button>
                 </template>
               </Alert>
 
@@ -265,6 +257,9 @@
     <!-- Full Screen WSL Blocking Overlay -->
     <div
       v-if="wslBlocked"
+      role="alertdialog"
+      aria-modal="true"
+      aria-labelledby="wsl-overlay-title"
       class="fixed inset-0 z-50 flex items-center justify-center bg-surface-base/95 backdrop-blur-md p-6 [-webkit-app-region:drag]"
     >
       <div class="max-w-md w-full flex flex-col items-center text-center [-webkit-app-region:no-drag]">
@@ -272,85 +267,89 @@
           <AppLogo />
         </div>
 
-        <Alert
-          :theme="wslNeedsRestart ? 'blue' : 'red'"
-          :title="wslNeedsRestart ? 'System Restart Required' : 'WSL2 Virtualization Missing'"
-          :dismissible="false"
-          variant="outline"
-          class="w-full text-left"
-        >
-          <template #footer>
-            <div class="col-span-full -mt-1 flex flex-col gap-3">
-              <p class="text-xs text-ink-gray-7 leading-normal">
-                {{ wslNeedsRestart 
-                  ? 'Windows Subsystem for Linux (WSL2) has been installed successfully. You must restart your computer before Frappe Local can run containers.' 
-                  : 'Frappe Local requires Windows Subsystem for Linux (WSL2) to run containerized environments on Windows.' }}
-              </p>
+        <div class="w-full rounded-7 border border-outline-gray-2 bg-surface-base p-5 text-left shadow-sm flex flex-col gap-3">
+          <div class="flex items-center gap-2">
+            <i
+              class="size-4 shrink-0"
+              :class="wslNeedsRestart ? 'lucide-info text-ink-blue-5' : 'lucide-alert-circle text-ink-red-5'"
+              aria-hidden="true"
+            />
+            <h2
+              id="wsl-overlay-title"
+              class="text-base-semibold text-ink-gray-9"
+            >
+              {{ wslNeedsRestart ? 'System Restart Required' : 'WSL2 Virtualization Missing' }}
+            </h2>
+          </div>
 
-              <p
-                v-if="wslError"
-                class="text-xs text-ink-red-7 bg-surface-red-1 p-2 rounded-4 border border-outline-red-2 break-words"
-              >
-                {{ wslError }}
-              </p>
+          <p class="text-xs text-ink-gray-7 leading-normal">
+            {{ wslNeedsRestart
+              ? 'Windows Subsystem for Linux (WSL2) has been installed successfully. You must restart your computer before Frappe Local can run containers.'
+              : 'Frappe Local requires Windows Subsystem for Linux (WSL2) to run containerized environments on Windows.' }}
+          </p>
 
-              <Button
-                v-if="!wslNeedsRestart"
-                variant="solid"
-                theme="gray"
-                size="sm"
-                class="w-full mt-1"
-                :loading="wslInstalling"
-                :disabled="wslInstalling"
-                @click="handleWslOneClickFix"
-              >
-                {{ wslInstalling ? 'Installing WSL...' : 'Install' }}
-              </Button>
+          <p
+            v-if="wslError"
+            class="text-xs text-ink-red-7 bg-surface-red-1 p-2 rounded-4 border border-outline-red-2 break-words"
+          >
+            {{ wslError }}
+          </p>
 
-              <div
-                v-if="wslInstallTask"
-                class="mt-2 w-full overflow-hidden rounded-5 bg-surface-base border border-outline-gray-2 flex flex-col text-left"
-              >
-                <div class="px-3 py-1.5 border-b border-outline-gray-2 bg-surface-gray-1 flex items-center justify-between">
-                  <span class="text-[11px] font-medium text-ink-gray-6 uppercase tracking-wider">Installation Log</span>
-                  <LoadingIndicator
-                    v-if="wslInstallTask.status === 'running' || wslInstallTask.status === 'queued'"
-                    class="size-3 text-ink-blue-4"
-                  />
-                </div>
-                <div
-                  ref="wslLogsContainer"
-                  class="p-3 h-32 overflow-y-auto font-mono text-[10px] leading-relaxed text-ink-gray-7 cursor-text select-text whitespace-pre-wrap break-words"
-                >
-                  <div
-                    v-for="(log, idx) in wslInstallTask.logs"
-                    :key="idx"
-                    :class="{'text-ink-red-5': log.level === 'error'}"
-                  >
-                    {{ log.message }}
-                  </div>
-                  <div
-                    v-if="!wslInstallTask.logs?.length"
-                    class="text-ink-gray-4 italic"
-                  >
-                    Waiting for output...
-                  </div>
-                </div>
-              </div>
+          <Button
+            v-if="!wslNeedsRestart"
+            variant="solid"
+            theme="gray"
+            size="sm"
+            class="w-full mt-1"
+            :loading="wslInstalling"
+            :disabled="wslInstalling"
+            @click="handleWslOneClickFix"
+          >
+            {{ wslInstalling ? 'Installing WSL...' : 'Install' }}
+          </Button>
 
-              <Button
-                v-if="wslNeedsRestart"
-                variant="solid"
-                theme="gray"
-                size="sm"
-                class="w-full mt-1"
-                @click="handleSystemRestart"
-              >
-                Restart Now
-              </Button>
+          <div
+            v-if="wslInstallTask"
+            class="mt-2 w-full overflow-hidden rounded-5 bg-surface-base border border-outline-gray-2 flex flex-col text-left"
+          >
+            <div class="px-3 py-1.5 border-b border-outline-gray-2 bg-surface-gray-1 flex items-center justify-between">
+              <span class="text-[11px] font-medium text-ink-gray-6 uppercase tracking-wider">Installation Log</span>
+              <LoadingIndicator
+                v-if="wslInstallTask.status === 'running' || wslInstallTask.status === 'queued'"
+                class="size-3 text-ink-blue-4"
+              />
             </div>
-          </template>
-        </Alert>
+            <div
+              ref="wslLogsContainer"
+              class="p-3 h-32 overflow-y-auto font-mono text-[10px] leading-relaxed text-ink-gray-7 cursor-text select-text whitespace-pre-wrap break-words"
+            >
+              <div
+                v-for="(log, idx) in wslInstallTask.logs"
+                :key="`${log.timestamp}-${idx}`"
+                :class="{'text-ink-red-5': log.level === 'error'}"
+              >
+                {{ log.message }}
+              </div>
+              <div
+                v-if="!wslInstallTask.logs?.length"
+                class="text-ink-gray-4 italic"
+              >
+                Waiting for output...
+              </div>
+            </div>
+          </div>
+
+          <Button
+            v-if="wslNeedsRestart"
+            variant="solid"
+            theme="gray"
+            size="sm"
+            class="w-full mt-1"
+            @click="handleSystemRestart"
+          >
+            Restart Now
+          </Button>
+        </div>
       </div>
     </div>
   </DesktopShell>
@@ -359,7 +358,7 @@
 <script setup lang="ts">
 import { Alert, Badge, Button, DesktopShell, Dropdown, KeyboardShortcut, ScrollArea, Sidebar, SidebarItem, TooltipProvider, toast, LoadingIndicator, useKeyboardShortcut } from 'frappe-ui';
 import type { DropdownOption } from 'frappe-ui';
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { RouterView, useRoute, useRouter } from 'vue-router';
 import AppLogo from '@frappe-local/renderer/components/ui/AppLogo.vue';
 import AddCustomAppModal from '@frappe-local/renderer/components/dialogs/AddCustomAppModal.vue';
@@ -484,7 +483,8 @@ const wslInstallTaskId = ref<string | null>(null);
 const wslInstallTask = computed(() => wslInstallTaskId.value ? tasks.value.find(t => t.taskId === wslInstallTaskId.value) : null);
 const wslLogsContainer = ref<HTMLElement | null>(null);
 
-watch(() => wslInstallTask.value?.logs?.length, () => {
+watch(() => wslInstallTask.value?.logs?.length, async () => {
+  await nextTick();
   if (wslLogsContainer.value) {
     wslLogsContainer.value.scrollTop = wslLogsContainer.value.scrollHeight;
   }
@@ -498,6 +498,9 @@ watch(() => wslInstallTask.value?.status, (status) => {
   } else if (status === 'failure') {
     wslInstalling.value = false;
     wslError.value = 'Installation failed. Administrator permissions may have been denied or an error occurred.';
+  } else if (status === 'cancelled') {
+    wslInstalling.value = false;
+    wslError.value = 'Installation was cancelled.';
   }
 });
 
@@ -528,8 +531,8 @@ const handleWslOneClickFix = async () => {
 const handleSystemRestart = async () => {
   try {
     await window.frappeLocal?.fixRuntime('system-restart');
-  } catch {
-    // ignore
+  } catch (err) {
+    toast.error(err instanceof Error ? err.message : 'Failed to restart system.');
   }
 };
 const updateState = ref<'idle' | 'available' | 'downloading' | 'downloaded'>('idle');
@@ -615,28 +618,38 @@ watch(
   { deep: true }
 );
 
-const mainNavItems = computed(() =>
-  navigationItems.filter((item) => item.path !== '/settings')
-);
+const mainNavItems = computed(() => navigationItems);
+const updateDisposers: Array<() => void> = [];
+
+onUnmounted(() => {
+  for (const dispose of updateDisposers.splice(0)) {
+    dispose();
+  }
+});
 
 onMounted(async () => {
-  window.frappeLocal?.onUpdateAvailable?.((version) => {
+  const availableDispose = window.frappeLocal?.onUpdateAvailable?.((version) => {
     if (!version || version === appVersion) return;
-    updateVersion.value = version;
-    if (updateState.value === 'idle') updateState.value = 'available';
+    if (updateState.value === 'idle') {
+      updateVersion.value = version;
+      updateState.value = 'available';
+    }
   });
+  if (availableDispose) updateDisposers.push(availableDispose);
 
-  window.frappeLocal?.onUpdateDownloading?.(() => {
+  const downloadingDispose = window.frappeLocal?.onUpdateDownloading?.(() => {
     updateState.value = 'downloading';
   });
+  if (downloadingDispose) updateDisposers.push(downloadingDispose);
 
-  window.frappeLocal?.onUpdateDownloaded?.((version) => {
+  const downloadedDispose = window.frappeLocal?.onUpdateDownloaded?.((version) => {
     updateVersion.value = version;
     updateState.value = 'downloaded';
     isInstalling.value = false;
   });
+  if (downloadedDispose) updateDisposers.push(downloadedDispose);
 
-  window.frappeLocal?.onUpdateError?.((errorMsg) => {
+  const errorDispose = window.frappeLocal?.onUpdateError?.((errorMsg) => {
     toast.error(`Update failed: ${errorMsg}`);
     if (updateState.value === 'downloading') {
       updateState.value = 'available';
@@ -645,6 +658,7 @@ onMounted(async () => {
     }
     isInstalling.value = false;
   });
+  if (errorDispose) updateDisposers.push(errorDispose);
 
   try {
     await window.frappeLocal?.getSettings();

@@ -52,19 +52,29 @@ export const resolveEditorCommand = (commandName: string): { command: string; en
     const candidates: string[] = [];
     if (process.platform === 'darwin') {
       const home = process.env.HOME || '';
-      candidates.push(
-        '/usr/local/bin/code',
-        '/opt/homebrew/bin/code',
-        '/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code',
-        '/Applications/Visual Studio Code - Insiders.app/Contents/Resources/app/bin/code',
-        path.join(home, 'Applications/Visual Studio Code.app/Contents/Resources/app/bin/code')
-      );
+      if (cmd === 'code-insiders') {
+        candidates.push(
+          '/usr/local/bin/code-insiders',
+          '/opt/homebrew/bin/code-insiders',
+          '/Applications/Visual Studio Code - Insiders.app/Contents/Resources/app/bin/code-insiders',
+          path.join(home, 'Applications/Visual Studio Code - Insiders.app/Contents/Resources/app/bin/code-insiders')
+        );
+      } else {
+        candidates.push(
+          '/usr/local/bin/code',
+          '/opt/homebrew/bin/code',
+          '/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code',
+          path.join(home, 'Applications/Visual Studio Code.app/Contents/Resources/app/bin/code')
+        );
+      }
     } else if (process.platform === 'linux') {
       candidates.push(
         `/usr/bin/${cmd}`,
         `/usr/local/bin/${cmd}`,
         `/snap/bin/${cmd}`,
-        `/var/lib/flatpak/exports/bin/com.visualstudio.code`
+        cmd === 'code-insiders'
+          ? `/var/lib/flatpak/exports/bin/com.visualstudio.code.insiders`
+          : `/var/lib/flatpak/exports/bin/com.visualstudio.code`
       );
     } else if (process.platform === 'win32') {
       const progFiles = process.env['ProgramFiles'] || 'C:\\Program Files';
@@ -159,6 +169,31 @@ export type ExecOptions = {
   signal?: AbortSignal | null;
 };
 
+const SENSITIVE_ARG_FLAGS = new Set([
+  '--db-root-password',
+  '--admin-password',
+  '--password',
+  '--mariadb-root-password',
+]);
+
+export const redactCommandArgs = (args: readonly string[]): string[] => {
+  const redacted: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    const eqIndex = arg.indexOf('=');
+    if (eqIndex > 0 && SENSITIVE_ARG_FLAGS.has(arg.slice(0, eqIndex))) {
+      redacted.push(`${arg.slice(0, eqIndex)}=***`);
+      continue;
+    }
+    redacted.push(arg);
+    if (SENSITIVE_ARG_FLAGS.has(arg) && i + 1 < args.length) {
+      redacted.push('***');
+      i += 1;
+    }
+  }
+  return redacted;
+};
+
 export const execPromise = (
   command: string,
   args: string[],
@@ -177,6 +212,11 @@ export const execPromise = (
       ? undefined
       : timeoutConfig?.signal ?? getActiveTaskSignal();
 
+    if (abortSignal?.aborted) {
+      reject(new Error(`Command cancelled: ${command} ${redactCommandArgs(args).join(' ')}`));
+      return;
+    }
+
     const child = spawn(command, args, {
       cwd,
       shell: false,
@@ -184,7 +224,7 @@ export const execPromise = (
       detached: process.platform !== 'win32',
     });
 
-    onOutput?.(`$ ${command} ${args.join(' ')}\n`);
+    onOutput?.(`$ ${command} ${redactCommandArgs(args).join(' ')}\n`);
 
     let idleTimer: NodeJS.Timeout | null = null;
     let maxTimer: NodeJS.Timeout | null = null;
@@ -209,7 +249,11 @@ export const execPromise = (
           child.kill('SIGTERM');
         }
       } catch {
-        child.kill('SIGTERM');
+        try {
+          child.kill('SIGTERM');
+        } catch {
+          // Process already exited
+        }
       }
 
       forceKillTimer = setTimeout(() => {
@@ -221,7 +265,11 @@ export const execPromise = (
             child.kill('SIGKILL');
           }
         } catch {
-          child.kill('SIGKILL');
+          try {
+            child.kill('SIGKILL');
+          } catch {
+            // Process already exited
+          }
         }
       }, 2000);
       forceKillTimer.unref?.();
@@ -243,13 +291,8 @@ export const execPromise = (
     };
 
     const onAbort = () => {
-      rejectOnce(new Error(`Command cancelled: ${command} ${args.join(' ')}`));
+      rejectOnce(new Error(`Command cancelled: ${command} ${redactCommandArgs(args).join(' ')}`));
     };
-
-    if (abortSignal?.aborted) {
-      onAbort();
-      return;
-    }
 
     abortSignal?.addEventListener('abort', onAbort, { once: true });
 
@@ -258,7 +301,7 @@ export const execPromise = (
       if (timeoutConfig?.idleTimeout && timeoutConfig.idleTimeout > 0) {
         idleTimer = setTimeout(() => {
           rejectOnce(new Error(
-            `Command timed out after ${timeoutConfig.idleTimeout}ms of no output: ${command} ${args.join(' ')}${outputTail()}`
+            `Command timed out after ${timeoutConfig.idleTimeout}ms of no output: ${command} ${redactCommandArgs(args).join(' ')}${outputTail()}`
           ));
         }, timeoutConfig.idleTimeout);
       }

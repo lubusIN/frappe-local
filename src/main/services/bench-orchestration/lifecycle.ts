@@ -8,26 +8,24 @@ import { IDLE_TIMEOUT_MS, MAX_WALL_CLOCK_MS, QUICK_IDLE_TIMEOUT_MS, QUICK_MAX_TI
 import { benchComposeArgs, ensureBenchComposeWritten, getBenchComposePath, getComposeProjectName } from '@frappe-local/main/utils/podman';
 import { resolveAndPersistBenchPort, ensureBenchProcfile, ensureBenchDevcontainer, ensureBenchSocketioPort, getLocalAppVolumes, restartBenchProcesses } from './utils';
 
+const CORE_BENCH_SERVICES = ['frappe'] as const;
+
+const parseRunningServices = (stdout: string): Set<string> =>
+  new Set(
+    stdout
+      .split('\n')
+      .map((line) => line.trim())
+      .filter(Boolean)
+  );
+
+const hasCoreBenchServicesRunning = (runningServices: Set<string>): boolean =>
+  CORE_BENCH_SERVICES.every((service) => runningServices.has(service));
+
 /**
  * Wait for bench containers to be fully running natively.
  * Does not spawn a TaskRunner task or restart the containers.
  */
 export const waitForBenchContainers = async (bench: Bench): Promise<void> => {
-  const CORE_BENCH_SERVICES = ['frappe'] as const;
-
-  const parseRunningServices = (stdout: string): Set<string> => {
-    return new Set(
-      stdout
-        .split('\n')
-        .map((line) => line.trim())
-        .filter(Boolean)
-    );
-  };
-
-  const hasCoreBenchServicesRunning = (runningServices: Set<string>): boolean => {
-    return CORE_BENCH_SERVICES.every((service) => runningServices.has(service));
-  };
-
   if (!bench.path || !fs.existsSync(bench.path)) {
     return;
   }
@@ -49,7 +47,7 @@ export const waitForBenchContainers = async (bench: Bench): Promise<void> => {
           bench.path,
           undefined,
           runtimeEnv,
-          { idleTimeout: IDLE_TIMEOUT_MS, maxTimeout: MAX_WALL_CLOCK_MS }
+          { idleTimeout: 10_000, maxTimeout: 15_000 }
         );
         
         const runningServices = parseRunningServices(psResult.stdout);
@@ -123,21 +121,6 @@ export const orchestrateBenchStart = (
   }
 ): string => {
   const taskRunner = getTaskRunner();
-
-  const CORE_BENCH_SERVICES = ['frappe'] as const;
-
-  const parseRunningServices = (stdout: string): Set<string> => {
-    return new Set(
-      stdout
-        .split('\n')
-        .map((line) => line.trim())
-        .filter(Boolean)
-    );
-  };
-
-  const hasCoreBenchServicesRunning = (runningServices: Set<string>): boolean => {
-    return CORE_BENCH_SERVICES.every((service) => runningServices.has(service));
-  };
 
   return taskRunner.enqueue({
     name: isRestart ? `Restart Bench ${bench.name}` : `Start Bench ${bench.name}`,

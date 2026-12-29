@@ -413,7 +413,7 @@ watch(
 const lastHandledCreatedBenchId = ref<string | null>(null);
 
 watch(
-  () => [route.query.benchId, route.query.created, route.query.benchName] as const,
+  () => [route.query.benchId, route.query.created, route.query.benchName, benches.value.length] as const,
   ([benchId, created, benchName]) => {
     if (typeof benchId === 'string' && benchId && benches.value.some((b) => b.id === benchId)) {
       selectedBenchId.value = benchId;
@@ -425,7 +425,7 @@ watch(
         || (typeof benchName === 'string' && benchName ? benchName : benchId);
       void router.replace({ path: '/benches', query: { benchId } });
       queueMicrotask(() => {
-        void onBenchCreated({ id: benchId, name: resolvedName } as BenchListItem);
+        void onBenchCreated({ id: benchId, name: resolvedName });
       });
     }
   },
@@ -590,10 +590,13 @@ const onConfirmRemoveBenchApp = async () => {
   const appTitle = pendingRemoveBenchAppName.value || appId;
 
   removeAppConfirmOpen.value = false;
+  pendingRemoveBenchAppId.value = null;
+  pendingRemoveBenchAppName.value = '';
 
   const info = getAppInfo(appId);
+  const identifiers = new Set([appId, info.id, info.name, info.title].filter((v): v is string => Boolean(v)));
 
-  const nextApps = bench.apps.filter((existingAppId) => existingAppId !== appId && existingAppId !== info.id && existingAppId !== info.name);
+  const nextApps = bench.apps.filter((existingAppId) => !identifiers.has(existingAppId));
 
   const promise = runAndWaitForTask(
     () => queueBenchAppsUpdate(nextApps),
@@ -841,12 +844,12 @@ const onOpenBenchFolder = async (id: string) => {
   await openFolder(id);
 };
 
-const onBenchCreated = async (bench: BenchListItem) => {
+const onBenchCreated = async (bench: Pick<BenchListItem, 'id' | 'name'>) => {
   selectedBenchId.value = bench.id;
   const benchStartTime = Date.now();
   void refresh(true);
   
-  const benchPromise = runAndWaitForTask(() => Promise.resolve(), 'bench', bench.id, /^Create bench/i).then(() => refresh(true));
+  const benchPromise = runAndWaitForTask(() => Promise.resolve(), 'bench', bench.id, /^Create bench/i, { startTime: benchStartTime }).then(() => refresh(true));
   
   const benchToast = toastTask(benchPromise, {
     loading: `Creating bench ${bench.name}...`,
@@ -865,9 +868,6 @@ const onBenchCreated = async (bench: BenchListItem) => {
     await refreshSites(true);
     const initialSite = sites.value.find(s => s.benchId === bench.id && s.status === 'queued');
     if (initialSite) {
-      // Switch task log view to the site creation task automatically
-      selectedTaskId.value = getLatestRelevantSiteTaskId(initialSite.id);
-      
       const sitePromise = runAndWaitForTask(() => Promise.resolve(), 'site', initialSite.id, /^Create Site/i, { startTime: benchStartTime }).then(() => refreshSites(true));
       
       toastTask(sitePromise, {

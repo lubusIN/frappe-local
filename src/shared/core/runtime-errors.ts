@@ -8,7 +8,7 @@ export const isLikelyOutOfMemory = (message: string): boolean => {
     normalized.includes('code 137') ||
     normalized.includes('exit code 137') ||
     normalized.includes('out of memory') ||
-    normalized.includes('oom') ||
+    /\boom\b/.test(normalized) ||
     normalized.includes('signal: killed') ||
     (normalized.includes('killed') && normalized.includes('container'))
   );
@@ -63,7 +63,7 @@ export const humanizeCreateFailure = (resource: 'bench' | 'site', rawMessage: st
         return 'Bench creation timed out while installing selected apps. This usually means dependency install or asset build is still running. Check the task log and retry.';
       }
 
-      if (normalized.includes(' pull')) {
+      if (/\bpull\b/.test(normalized)) {
         return 'Bench creation timed out while pulling images. Check network/runtime health and retry.';
       }
 

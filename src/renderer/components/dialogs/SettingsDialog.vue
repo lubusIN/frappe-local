@@ -237,10 +237,12 @@ const lastCheckedAt = ref<string | null>(localStorage.getItem('frappeLocal:lastU
 
 const formattedLastChecked = computed(() => {
   if (!lastCheckedAt.value) return 'Never';
+  const parsed = new Date(lastCheckedAt.value);
+  if (Number.isNaN(parsed.getTime())) return 'Never';
   return new Intl.DateTimeFormat('en-US', {
     dateStyle: 'medium',
     timeStyle: 'short',
-  }).format(new Date(lastCheckedAt.value));
+  }).format(parsed);
 });
 
 const onCheckForUpdates = async () => {
@@ -396,13 +398,21 @@ const useRecommendedMemory = (): void => {
 const onApplyMemory = async () => {
   if (!memoryHasChanged.value || pendingMemoryMb.value === null) return;
 
+  const previousMemoryMb = form.value.podmanMemoryMb;
+  const nextMemoryMb = pendingMemoryMb.value;
   suppressNextAutoSave = true;
-  updateFormField('podmanMemoryMb', pendingMemoryMb.value);
+  updateFormField('podmanMemoryMb', nextMemoryMb);
 
   const promise = save().then(() => {
-    if (error.value) throw new Error(error.value);
+    if (error.value) {
+      throw new Error(error.value);
+    }
     pendingMemoryMb.value = null;
     markSaved();
+  }).catch((err: unknown) => {
+    suppressNextAutoSave = true;
+    updateFormField('podmanMemoryMb', previousMemoryMb);
+    throw err;
   });
 
   toastTask(promise, {
@@ -456,7 +466,7 @@ const hasNonSshChanges = (): boolean => {
 };
 
 const onSave = async () => {
-  if (saving.value) {
+  if (saving.value || validatingBrewery.value) {
     if (saveTimeout) clearTimeout(saveTimeout);
     saveTimeout = setTimeout(() => onSave(), 500);
     return;

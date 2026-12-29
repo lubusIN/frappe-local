@@ -88,26 +88,38 @@ export const getAppPresentationMeta = (type?: string) => {
   return { sourceBadgeLabel: 'Registry', sourceBadgeTheme: 'gray' as const };
 };
 
+const catalogState = ref<AsyncState<CatalogAppItem[]>>({ data: null, loading: false, error: null });
+let latestCatalogRequestId = 0;
+let initialCatalogLoadStarted = false;
+
 export const useAppCatalog = () => {
-  const state = ref<AsyncState<CatalogAppItem[]>>({ data: null, loading: false, error: null });
+  const state = catalogState;
   const { customApps, refresh: refreshCustomApps } = useCustomApps();
 
   const load = async (query = '') => {
-    state.value = { data: null, loading: true, error: null };
+    const requestId = ++latestCatalogRequestId;
+    state.value = { data: state.value.data, loading: true, error: null };
     try {
       const ipc = useIpc();
       const [items] = await Promise.all([
         query ? ipc.searchCatalog(query) : ipc.listCatalog(),
         refreshCustomApps(true),
       ]);
+      if (requestId !== latestCatalogRequestId) return;
       state.value = { data: items, loading: false, error: null };
     } catch (err) {
-      state.value = { data: null, loading: false, error: String(err) };
+      if (requestId !== latestCatalogRequestId) return;
+      state.value = { data: state.value.data, loading: false, error: String(err) };
     }
   };
 
   if (getCurrentInstance()) {
-    onMounted(() => { void load(); });
+    onMounted(() => {
+      if (!initialCatalogLoadStarted) {
+        initialCatalogLoadStarted = true;
+        void load();
+      }
+    });
   }
 
   const getAppInfo = (appId: string): ResolvedAppInfo => {

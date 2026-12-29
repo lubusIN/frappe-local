@@ -35,6 +35,13 @@ export const runAndWaitForTask = async <T>(
 ): Promise<ProgressTaskSummary> => {
   const tasks = getProgressTasks();
   const startTime = options?.startTime ?? Date.now();
+  const preExistingTaskIds = options?.startTime === undefined
+    ? new Set(
+        tasks.value
+          .filter((t) => t.status === 'success' || t.status === 'failure' || t.status === 'cancelled')
+          .map((t) => t.taskId)
+      )
+    : null;
 
   // Execute the action that triggers the task
   const started = await action();
@@ -47,10 +54,15 @@ export const runAndWaitForTask = async <T>(
     const matches = (t: ProgressTaskSummary) => {
       if (t.resource !== resourceType || t.resourceId !== resourceId) return false;
       if (taskNamePattern && !taskNamePattern.test(t.taskName)) return false;
-      
-      const taskCreatedAt = new Date(t.createdAt).getTime();
-      // Allow a small grace period for clock skew between systems/IPC
-      if (taskCreatedAt < startTime - 1000) return false;
+
+      const taskCreatedAt = Date.parse(t.createdAt);
+      // Require valid timestamp and allow a small grace period for clock skew between systems/IPC
+      if (!Number.isFinite(taskCreatedAt) || taskCreatedAt < startTime - 1000) return false;
+
+      if (started !== undefined && preExistingTaskIds?.has(t.taskId) && options?.startTime === undefined) {
+        // Avoid resolving immediately with a previous finished task when retrying within 1s.
+        return taskCreatedAt >= startTime;
+      }
 
       return t.status === 'success' || t.status === 'failure' || t.status === 'cancelled';
     };
@@ -59,6 +71,7 @@ export const runAndWaitForTask = async <T>(
       if (task.status === 'success') {
         resolve(task);
       } else if (task.status === 'cancelled') {
+        handledFailureTaskIds.add(`cancelled:${task.taskId}`);
         reject(new TaskCancelledError(task));
       } else {
         handledFailureTaskIds.add(task.taskId);
@@ -74,15 +87,14 @@ export const runAndWaitForTask = async <T>(
 
     // Otherwise, wait for a matching task to complete
     const stop = watch(
-      tasks,
-      (currentTasks) => {
-        const matching = currentTasks.find(matches);
+      () => tasks.value.map((t) => `${t.taskId}:${t.status}`),
+      () => {
+        const matching = tasks.value.find(matches);
         if (matching) {
           stop();
           settle(matching);
         }
-      },
-      { deep: true }
+      }
     );
   });
 };

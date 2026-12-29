@@ -295,13 +295,13 @@ describe('diagnostics IPC handlers', () => {
     execPromiseMock.mockImplementation(async (...allArgs: unknown[]) => {
       const args = (allArgs[1] as string[]) ?? [];
       const joined = args.join(' ');
-      if (joined.includes('ps -a') && joined.includes('name=frappe-local-')) {
+      if (joined.includes('ps -a') && joined.includes('name=^frappe-local-')) {
         return { code: 0, stdout: 'container-1\n', stderr: '' };
       }
-      if (joined.includes('volume ls') && joined.includes('name=frappe-local-')) {
+      if (joined.includes('volume ls') && joined.includes('name=^frappe-local-')) {
         return { code: 0, stdout: 'volume-1\n', stderr: '' };
       }
-      if (joined.includes('network ls') && joined.includes('name=frappe-local-')) {
+      if (joined.includes('network ls') && joined.includes('name=^frappe-local-')) {
         return { code: 0, stdout: 'network-1\n', stderr: '' };
       }
 
@@ -351,7 +351,7 @@ describe('diagnostics IPC handlers', () => {
 
     expect(execPromiseMock).toHaveBeenCalledWith(
       '/mock/podman',
-      ['ps', '-a', '--filter', 'name=frappe-local-', '--format', '{{.ID}}'],
+      ['ps', '-a', '--filter', 'name=^frappe-local-', '--format', '{{.ID}}'],
       undefined,
       undefined,
       expect.objectContaining({ DOCKER_HOST: 'unix:///tmp/mock.sock' }),

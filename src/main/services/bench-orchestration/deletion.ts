@@ -24,6 +24,7 @@ export const orchestrateBenchDeletion = (
     cancellable: false,
     cancellableAfterMs: TASK_CANCELLABLE_AFTER_MS,
     run: async (context) => {
+      let dbDeleted = false;
       const removeBenchDirectoryBestEffort = async () => {
         context.startStep('fs', 'Remove directory');
         try {
@@ -36,7 +37,8 @@ export const orchestrateBenchDeletion = (
                 context.log('warning', `Node fs.rm failed with EPERM, falling back to native rmdir...`, 'fs');
                 await new Promise<void>((resolve, reject) => {
                   const child = spawn('cmd.exe', ['/c', 'rmdir', '/s', '/q', bench.path], { windowsHide: true });
-                  child.on('close', (code: number) => {
+                  child.on('error', reject);
+                  child.on('close', (code: number | null) => {
                     if (code === 0) resolve();
                     else reject(new Error(`Native rmdir failed with code ${code}`));
                   });
@@ -139,6 +141,7 @@ export const orchestrateBenchDeletion = (
 
         // Remove bench
         await benchesRepo.delete(bench.id);
+        dbDeleted = true;
         context.completeStep('db', 'Database records removed');
 
         await removeBenchDirectoryBestEffort();
@@ -151,9 +154,17 @@ export const orchestrateBenchDeletion = (
           }
         }
       } catch (error) {
-        await removeBenchDirectoryBestEffort();
+        if (dbDeleted) {
+          await removeBenchDirectoryBestEffort();
+        }
         context.log('error', `Force deletion failed: ${errorMessage(error)}`);
-        await benchesRepo.update(bench.id, { status: bench.status });
+        if (!dbDeleted) {
+          try {
+            await benchesRepo.update(bench.id, { status: bench.status });
+          } catch (dbErr) {
+            context.log('warning', `Could not revert bench status: ${errorMessage(dbErr)}`);
+          }
+        }
         throw error;
       }
     }

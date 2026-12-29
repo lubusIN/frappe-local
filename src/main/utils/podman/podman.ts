@@ -42,9 +42,49 @@ export const getPodmanMachines = async (): Promise<PodmanMachineStatus[]> => {
   return Array.isArray(parsed) ? parsed : [];
 };
 
+export const isPodmanMachineRunning = (machine: PodmanMachineStatus): boolean => {
+  if (machine.CurrentlyRunning || machine.Running) {
+    return true;
+  }
+  const state = (machine.State || machine.Status || '').toLowerCase();
+  return state === 'running';
+};
+
 export const cleanupStaleMacPodmanProcesses = async (logger?: { warn: (msg: string) => void }): Promise<void> => {
   if (process.platform !== 'darwin') return;
 
-  try { await execPromise('pkill', ['-9', 'gvproxy']); } catch { logger?.warn('No stale gvproxy process found.'); }
-  try { await execPromise('pkill', ['-9', 'vfkit']); } catch { logger?.warn('No stale vfkit process found.'); }
+  try {
+    const { code, stdout } = await execPromise('ps', ['-eo', 'pid=,args='], undefined, undefined, undefined, { idleTimeout: 5000 });
+    if (code !== 0 || !stdout.trim()) return;
+
+    const pids: number[] = [];
+    for (const line of stdout.split('\n')) {
+      const match = line.trim().match(/^(\d+)\s+(.*)$/);
+      if (!match) continue;
+      const pid = Number.parseInt(match[1]!, 10);
+      const args = match[2]!;
+      const lowerArgs = args.toLowerCase();
+      if (
+        Number.isInteger(pid) &&
+        pid > 0 &&
+        lowerArgs.includes('frappe-local') &&
+        (lowerArgs.includes('gvproxy') || lowerArgs.includes('vfkit'))
+      ) {
+        pids.push(pid);
+      }
+    }
+
+    for (const pid of pids) {
+      try {
+        process.kill(pid, 'SIGKILL');
+      } catch {
+        // Process already exited
+      }
+    }
+    if (pids.length === 0) {
+      logger?.warn('No stale frappe-local gvproxy/vfkit process found.');
+    }
+  } catch {
+    logger?.warn('Failed to inspect stale macOS Podman processes.');
+  }
 };

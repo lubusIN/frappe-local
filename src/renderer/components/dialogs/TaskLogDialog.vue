@@ -331,7 +331,7 @@ import ConfirmationDialog from '@frappe-local/renderer/components/dialogs/Confir
 import TaskStatusBadge from '@frappe-local/renderer/components/ui/TaskStatusBadge.vue';
 import TaskTimer from '@frappe-local/renderer/components/ui/TaskTimer.vue';
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
-import { MAX_LOGS_PER_TASK, type ProgressTaskSummary } from '@frappe-local/renderer/controllers';
+import { canCancelProgressTask, MAX_LOGS_PER_TASK, type ProgressTaskSummary } from '@frappe-local/renderer/controllers';
 import type { TaskLogLevel, TaskProgressEvent } from '@frappe-local/shared/domain';
 import { formatStatus } from '@frappe-local/renderer/utils';
 import { useIpc } from '@frappe-local/renderer/composables/system';
@@ -439,11 +439,7 @@ onUnmounted(stopTickTimer);
 
 const isCancellable = computed(() => {
   if (!props.task) return false;
-  if (props.task.cancellable !== false) return true;
-  if (props.task.cancellableAfterMs == null) return false;
-
-  const elapsed = nowMs.value - new Date(props.task.createdAt).getTime();
-  return elapsed >= props.task.cancellableAfterMs;
+  return canCancelProgressTask(props.task, nowMs.value);
 });
 
 const fullLogLoaded = computed(() => fullLogText.value !== null);
@@ -798,12 +794,20 @@ const onLoadFullLogs = async () => {
   }
 };
 
+let copyResetTimer: ReturnType<typeof setTimeout> | null = null;
+const clearCopyResetTimer = () => {
+  if (copyResetTimer) {
+    clearTimeout(copyResetTimer);
+    copyResetTimer = null;
+  }
+};
+onUnmounted(clearCopyResetTimer);
+
 const onCopyLogs = async () => {
   if (displayedLogs.value.length === 0 || copied.value) return;
 
   const text = fullLogText.value
-    ? formatTaskTitle(fullLogText.value)
-    : stepGroups.value
+    ?? stepGroups.value
       .map((g) => {
         const header = `=== ${g.name} (${g.status.toUpperCase()}) ===`;
         const lines = g.logs.map((log) => `${log.lineNumber}\t[${formatTime(log.timestamp)}] [${formatLevel(log.logLevel)}] ${log.message}`).join('\n');
@@ -815,8 +819,10 @@ const onCopyLogs = async () => {
     await navigator.clipboard.writeText(text);
     copied.value = true;
     toast.success('Logs copied to clipboard');
-    setTimeout(() => {
+    clearCopyResetTimer();
+    copyResetTimer = setTimeout(() => {
       copied.value = false;
+      copyResetTimer = null;
     }, 2000);
   } catch {
     toast.error('Failed to copy logs');

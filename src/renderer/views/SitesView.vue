@@ -418,8 +418,10 @@ const isBenchRunning = (benchId: string) => {
 };
 
 const resetSiteStatus = async (site: SiteListItem) => {
-  await update(site.id, { status: 'ready' });
-  toast.success(`Site "${site.name}" status reset to ready.`);
+  const ok = await update(site.id, { status: 'ready' });
+  if (ok) {
+    toast.success(`Site "${site.name}" status reset to ready.`);
+  }
 };
 
 const onCleanCache = async (id: string, name: string) => {
@@ -596,8 +598,8 @@ watch(
 );
 
 watch(
-  () => route.query.siteId,
-  (siteId) => {
+  () => [route.query.siteId, sites.value.length] as const,
+  ([siteId]) => {
     if (typeof siteId === 'string' && siteId && sites.value.some((s) => s.id === siteId)) {
       selectedSiteId.value = siteId;
     }

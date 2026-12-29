@@ -19,8 +19,7 @@ const deletingIds = ref<Map<string, string>>(new Map());
 export const useSites = () => {
 
   const load = async (silent = false) => {
-    const isInitialLoad = !silent && sites.value.length === 0;
-    if (isInitialLoad) {
+    if (!silent) {
       loading.value = true;
       error.value = null;
     }
@@ -37,18 +36,19 @@ export const useSites = () => {
       }
 
       sites.value = newList;
-      if (!isInitialLoad) {
-        // Clear stale load errors after successful background refresh.
+      if (!silent) {
         error.value = null;
       }
     } catch (err) {
       // Keep current rows rendered during background refresh failures.
-      if (isInitialLoad) {
-        error.value = String(err);
-        sites.value = [];
+      if (!silent || sites.value.length === 0) {
+        error.value = stripIpcPrefix(String(err));
+        if (sites.value.length === 0) {
+          sites.value = [];
+        }
       }
     } finally {
-      if (isInitialLoad) {
+      if (!silent) {
         loading.value = false;
       }
     }
@@ -63,7 +63,7 @@ export const useSites = () => {
       const ipc = useIpc();
       const created = await ipc.createSite(input);
       if (created) {
-        sites.value = [created, ...sites.value];
+        sites.value = [created, ...sites.value.filter((s) => s.id !== created.id)];
         return created;
       }
     } catch (err) {
@@ -122,6 +122,7 @@ export const useSites = () => {
       const deleted = await ipc.deleteSite(id);
       if (!deleted) {
         deletingIds.value.delete(id);
+        error.value = 'Failed to delete site.';
         return false;
       }
       await load();

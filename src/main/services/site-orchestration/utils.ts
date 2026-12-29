@@ -1,6 +1,6 @@
 import { errorMessage } from '@frappe-local/shared/core';
 import { execPromise } from '@frappe-local/main/utils';
-import { ensureRuntimeRunning, type TaskExecutionContext } from '@frappe-local/main/services';
+import { ensureRuntimeRunning, getLastRuntimeError, type TaskExecutionContext } from '@frappe-local/main/services';
 import { IDLE_TIMEOUT_MS, MAX_WALL_CLOCK_MS } from '@frappe-local/main/constants';
 import { composeBenchSiteArgs } from '@frappe-local/main/utils/podman';
 
@@ -24,7 +24,10 @@ export const executeSiteCommand = async (
   }
 ) => {
   context.startStep('runtime', 'Check runtime');
-  await ensureRuntimeRunning((msg) => context.log('info', msg, 'runtime'));
+  const runtimeReady = await ensureRuntimeRunning((msg) => context.log('info', msg, 'runtime'));
+  if (!runtimeReady) {
+    throw new Error(getLastRuntimeError() || 'Container runtime is not available.');
+  }
   context.completeStep('runtime', 'Container runtime is ready');
 
   context.startStep(options.stepId, options.description);
@@ -45,11 +48,12 @@ export const executeSiteCommand = async (
   }
 
   if (result.code !== 0) {
-    const errorOutput = (result.stderr || result.stdout || '').toLowerCase();
+    const detail = (result.stderr || result.stdout || `exit code ${result.code}`).trim();
+    const errorOutput = detail.toLowerCase();
     if (errorOutput.includes('no such container') || errorOutput.includes('is not running') || errorOutput.includes('cannot connect to the docker daemon') || errorOutput.includes('no such service')) {
-      throw new Error(`Please start the bench before running this action. Underlying error: ${result.stderr}`);
+      throw new Error(`Please start the bench before running this action. Underlying error: ${detail}`);
     }
-    throw new Error(`Failed to ${options.commandName} for site ${options.siteName}: ${result.stderr}`);
+    throw new Error(`Failed to ${options.commandName} for site ${options.siteName}: ${detail}`);
   }
 
   context.completeStep(options.stepId, options.successMessage);

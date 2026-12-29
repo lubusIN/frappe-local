@@ -30,7 +30,8 @@ export const formatStatus = (status: string, context?: StatusContext) => {
 };
 
 export const formatTime = (value: string | Date | number): string => {
-  return new Date(value).toLocaleString();
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? 'Unknown' : date.toLocaleString();
 };
 
 export const formatRelativeTime = (value: string | Date | number): string => {

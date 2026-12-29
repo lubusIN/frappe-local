@@ -1,8 +1,19 @@
 import { app, Menu, Tray, BrowserWindow, nativeImage } from 'electron';
 
 let tray: Tray | null = null;
+let currentMainWindow: BrowserWindow | null = null;
+
+const getActiveWindow = (): BrowserWindow | null => {
+  if (currentMainWindow && !currentMainWindow.isDestroyed()) {
+    return currentMainWindow;
+  }
+  const fallback = BrowserWindow.getAllWindows().find((win) => !win.isDestroyed()) ?? null;
+  currentMainWindow = fallback;
+  return fallback;
+};
 
 export function setupTray(appIconPath: string, mainWindow: BrowserWindow) {
+  currentMainWindow = mainWindow;
   if (tray) {
     return tray;
   }
@@ -15,8 +26,11 @@ export function setupTray(appIconPath: string, mainWindow: BrowserWindow) {
     {
       label: 'Open Frappe Local',
       click: () => {
-        if (mainWindow) {
-          mainWindow.show();
+        const win = getActiveWindow();
+        if (win) {
+          if (win.isMinimized()) win.restore();
+          win.show();
+          win.focus();
         }
       },
     },
@@ -36,11 +50,14 @@ export function setupTray(appIconPath: string, mainWindow: BrowserWindow) {
   });
 
   tray.on('click', () => {
-    if (mainWindow) {
-      if (mainWindow.isVisible()) {
-        mainWindow.hide();
+    const win = getActiveWindow();
+    if (win) {
+      if (win.isVisible()) {
+        win.hide();
       } else {
-        mainWindow.show();
+        if (win.isMinimized()) win.restore();
+        win.show();
+        win.focus();
       }
     }
   });

@@ -11,7 +11,7 @@ export function toastTask<T>(
   }
 ) {
   const toastId = options.id ?? toast.loading(options.loading, { action: options.action });
-  if (options.id) {
+  if (options.id !== undefined) {
     toast.loading(options.loading, { id: toastId, action: options.action });
   }
   

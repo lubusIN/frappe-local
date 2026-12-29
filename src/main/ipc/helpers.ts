@@ -49,8 +49,14 @@ export const resolveUserPath = (untrimmedPath: string): string => {
     return '';
   }
   const trimmedPath = untrimmedPath.trim();
-  if (trimmedPath.startsWith('~')) {
-    return path.join(os.homedir(), trimmedPath.slice(1));
+  if (!trimmedPath) {
+    return '';
+  }
+  if (trimmedPath === '~') {
+    return os.homedir();
+  }
+  if (trimmedPath.startsWith('~/') || (process.platform === 'win32' && trimmedPath.startsWith('~\\'))) {
+    return path.join(os.homedir(), trimmedPath.slice(2));
   }
 
   return path.resolve(trimmedPath);

@@ -22,6 +22,8 @@ const logger = createMainLogger('caddy-front-door');
 
 class CaddyFrontDoor {
   private process: ChildProcess | null = null;
+  private readyTimer: ReturnType<typeof setTimeout> | null = null;
+  private operationQueue: Promise<void> = Promise.resolve();
   private running = false;
   private secure = false;
   private available = true;
@@ -40,10 +42,24 @@ class CaddyFrontDoor {
     return this.running && this.secure;
   }
 
-  public async start(repositories: FrontDoorRepositories): Promise<boolean> {
+  private runSerialized<T>(operation: () => Promise<T>): Promise<T> {
+    const next = this.operationQueue.then(operation, operation);
+    this.operationQueue = next.then(() => undefined, () => undefined);
+    return next;
+  }
+
+  public start(repositories: FrontDoorRepositories): Promise<boolean> {
+    return this.runSerialized(() => this.startInternal(repositories));
+  }
+
+  public stop(): Promise<void> {
+    return this.runSerialized(() => this.stopInternal());
+  }
+
+  private async startInternal(repositories: FrontDoorRepositories): Promise<boolean> {
     const routes = await buildFrontDoorRoutes(repositories);
     if (routes.length === 0) {
-      await this.stop();
+      await this.stopInternal();
       this.available = true;
       return true;
     }
@@ -75,7 +91,7 @@ class CaddyFrontDoor {
       return true;
     }
 
-    await this.stop();
+    await this.stopInternal();
     stopOrphanFrontDoorProcesses();
     stopPidFromFile();
     pruneStaleCaddySiteCertificates(routes.map((route) => route.siteHost));
@@ -106,19 +122,26 @@ class CaddyFrontDoor {
       };
 
       const readyTimer = setTimeout(async () => {
-        const trusted = await ensureCaddyRootTrusted();
-        if (this.process !== child) {
+        this.readyTimer = null;
+        try {
+          const trusted = await ensureCaddyRootTrusted();
+          if (this.process !== child) {
+            settle(false);
+            return;
+          }
+          this.secure = true;
+          this.running = true;
+          this.available = true;
+          this.includeHttp = includeHttp;
+          this.configKey = siteHostsKey;
+          if (!trusted) logger.warn('Caddy HTTPS is available, but its local root certificate is not trusted.');
+          settle(true);
+        } catch (err) {
+          logger.error(`Caddy front door readiness check failed: ${err}`);
           settle(false);
-          return;
         }
-        this.secure = true;
-        this.running = true;
-        this.available = true;
-        this.includeHttp = includeHttp;
-        this.configKey = siteHostsKey;
-        if (!trusted) logger.warn('Caddy HTTPS is available, but its local root certificate is not trusted.');
-        settle(true);
       }, 1000);
+      this.readyTimer = readyTimer;
 
       child.stdout.on('data', (chunk: Buffer) => {
         logger.info(chunk.toString().trimEnd());
@@ -130,6 +153,11 @@ class CaddyFrontDoor {
 
       child.once('error', (error) => {
         clearTimeout(readyTimer);
+        if (this.readyTimer === readyTimer) this.readyTimer = null;
+        if (this.process !== child) {
+          settle(false);
+          return;
+        }
         this.process = null;
         this.running = false;
         this.secure = false;
@@ -142,6 +170,11 @@ class CaddyFrontDoor {
 
       child.once('exit', (code, signal) => {
         clearTimeout(readyTimer);
+        if (this.readyTimer === readyTimer) this.readyTimer = null;
+        if (this.process !== child) {
+          settle(false);
+          return;
+        }
         this.process = null;
         this.running = false;
         this.secure = false;
@@ -160,7 +193,11 @@ class CaddyFrontDoor {
     });
   }
 
-  public async stop(): Promise<void> {
+  private async stopInternal(): Promise<void> {
+    if (this.readyTimer) {
+      clearTimeout(this.readyTimer);
+      this.readyTimer = null;
+    }
     const child = this.process;
     this.process = null;
     this.running = false;
@@ -169,22 +206,34 @@ class CaddyFrontDoor {
     this.configKey = '';
     stopPidFromFile();
 
-    if (!child) {
+    if (!child || child.exitCode !== null) {
       return;
     }
 
     await new Promise<void>((resolve) => {
+      const onExit = () => {
+        clearTimeout(timeout);
+        resolve();
+      };
       const timeout = setTimeout(() => {
-        child.kill('SIGKILL');
+        child.removeListener('exit', onExit);
+        try {
+          child.kill('SIGKILL');
+        } catch {
+          // Process may have already exited
+        }
         resolve();
       }, 3000);
 
-      child.once('exit', () => {
-        clearTimeout(timeout);
-        resolve();
-      });
+      child.once('exit', onExit);
 
-      child.kill('SIGTERM');
+      try {
+        child.kill('SIGTERM');
+      } catch {
+        clearTimeout(timeout);
+        child.removeListener('exit', onExit);
+        resolve();
+      }
     });
   }
 }

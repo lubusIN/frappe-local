@@ -11,31 +11,40 @@ export type TrackableResource = {
 
 export const useResourceTaskState = (resourceType: ResourceType, tasks: Ref<ProgressTaskSummary[]>) => {
   const pendingActions = ref<Record<string, string>>({});
+  const pendingActionTimestamps = new Map<string, number>();
 
   const setPendingAction = (id: string, action: string) => {
+    pendingActionTimestamps.set(id, Date.now());
     pendingActions.value = { ...pendingActions.value, [id]: action };
   };
 
   const getPendingAction = (id: string) => pendingActions.value[id];
 
   const clearPendingAction = (id: string) => {
+    pendingActionTimestamps.delete(id);
     if (!pendingActions.value[id]) return;
     const next = { ...pendingActions.value };
     delete next[id];
     pendingActions.value = next;
   };
 
-  // Auto-clear manual pending actions once the real task registry takes over
+  // Auto-clear manual pending actions once an active or newer task for the resource appears
   watch(
-    tasks,
-    (currentTasks) => {
+    () => tasks.value.map((t) => `${t.taskId}:${t.resource}:${t.resourceId ?? ''}:${t.status}:${t.createdAt}`),
+    () => {
       for (const id of Object.keys(pendingActions.value)) {
-        if (currentTasks.some((t) => t.resourceId === id && t.resource === resourceType)) {
+        const requestedAt = pendingActionTimestamps.get(id) ?? 0;
+        const hasMatchingTask = tasks.value.some((t) => {
+          if (t.resourceId !== id || t.resource !== resourceType) return false;
+          if (isActive(t)) return true;
+          const createdAt = Date.parse(t.createdAt);
+          return Number.isFinite(createdAt) && createdAt >= requestedAt - 1000;
+        });
+        if (hasMatchingTask) {
           clearPendingAction(id);
         }
       }
-    },
-    { deep: true }
+    }
   );
 
   // Shared helper to find a task matching this resource with an optional predicate

@@ -6,13 +6,14 @@ export const isAppRepoUrl = (value: string): boolean => {
   const trimmed = value.trim();
   if (!trimmed || /\s/.test(trimmed)) return false;
 
-  if (/^git@[^:\s]+:[^\s/]+\/[^\s/]+$/i.test(trimmed)) {
+  if (/^git@[^:\s]+:[^\s/]+(?:\/[^\s/]+)+\/?$/i.test(trimmed)) {
     return true;
   }
 
   try {
     const parsed = new URL(trimmed);
-    return (parsed.protocol === 'https:' || parsed.protocol === 'http:') && Boolean(parsed.hostname);
+    const segments = parsed.pathname.split('/').filter(Boolean);
+    return (parsed.protocol === 'https:' || parsed.protocol === 'http:') && Boolean(parsed.hostname) && segments.length >= 2;
   } catch {
     return false;
   }

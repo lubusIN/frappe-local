@@ -60,6 +60,12 @@ const toBenchListItem = (
   updatedAt: bench.timestamps.updatedAt,
 });
 
+const sameAppSet = (left: readonly string[], right: readonly string[]): boolean => {
+  if (left.length !== right.length) return false;
+  const rightSet = new Set(right);
+  return left.every((app) => rightSet.has(app));
+};
+
 export const registerBenchesIpc = (
   ipcMainLike: IpcMainLike,
   repositories: AppRepositories,
@@ -148,14 +154,13 @@ export const registerBenchesIpc = (
       return null;
     }
 
-    const rawInput = input as BenchUpdateInput;
+    const rawInput = (input && typeof input === 'object' ? input : {}) as BenchUpdateInput;
     const payload = UpdateBenchInputSchema.parse({
       ...rawInput,
       ...(typeof rawInput.path === 'string' ? { path: resolveUserPath(rawInput.path) } : {}),
     });
 
-    const benches = await repositories.benches.findAll();
-    const existing = benches.find(b => b.id === id);
+    const existing = await repositories.benches.findById(id);
     if (!existing) {
       return null;
     }
@@ -163,7 +168,7 @@ export const registerBenchesIpc = (
     const requestedApps = Array.isArray(payload.apps)
       ? Array.from(new Set(['frappe', ...payload.apps]))
       : undefined;
-    const appsChanged = Array.isArray(requestedApps) && requestedApps.join('\u0000') !== existing.apps.join('\u0000');
+    const appsChanged = Array.isArray(requestedApps) && !sameAppSet(requestedApps, existing.apps);
     const deferAppsPersistence = appsChanged && existing.status === 'running' && !payload.status;
 
     const { status: targetStatus, apps: _ignoredApps, ...otherUpdates } = payload;
@@ -185,7 +190,7 @@ export const registerBenchesIpc = (
 
     operations.trackBenchOperation?.(updated.id, 'update');
 
-    if (targetStatus && (targetStatus !== existing.status || targetStatus === 'running')) {
+    if (targetStatus && (targetStatus === 'running' || targetStatus === 'stopped') && (targetStatus !== existing.status || targetStatus === 'running')) {
       const status = targetStatus;
       // Do not allow conflicting lifecycle requests while transition is already queued.
       if (existing.status === 'queued') {
@@ -220,8 +225,9 @@ export const registerBenchesIpc = (
     }
 
     if (appsChanged && existing.status === 'running' && !targetStatus) {
-      const requestedApps = (input as BenchUpdateInput).apps;
-      const overwriteApps = (input as BenchUpdateInput).overwriteApps;
+      const overwriteApps = Array.isArray(rawInput.overwriteApps)
+        ? rawInput.overwriteApps.filter((app): app is string => typeof app === 'string' && Boolean(app.trim()))
+        : undefined;
       const settings = await getCurrentSettings(repositories.settings);
       orchestrateBenchAppChanges(
         updated,

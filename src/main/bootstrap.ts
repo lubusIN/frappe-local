@@ -56,25 +56,30 @@ const openInEditor = async (targetPath: string, editorPreference: string): Promi
       });
 
       let handled = false;
-      childProcess.on('error', (err) => {
+      let fallbackTimer: ReturnType<typeof setTimeout> | null = null;
+      const settle = (ok: boolean): void => {
         if (handled) return;
         handled = true;
+        if (fallbackTimer) {
+          clearTimeout(fallbackTimer);
+          fallbackTimer = null;
+        }
+        resolve(ok);
+      };
+
+      childProcess.on('error', (err) => {
         bootstrapLogger.warn(`failed to open editor ${command} for ${targetPath}: ${err.message}`);
-        resolve(false);
+        settle(false);
       });
 
       childProcess.on('spawn', () => {
-        if (handled) return;
-        handled = true;
         childProcess.unref();
-        resolve(true);
+        settle(true);
       });
 
-      setTimeout(() => {
-        if (handled) return;
-        handled = true;
+      fallbackTimer = setTimeout(() => {
         childProcess.unref();
-        resolve(true);
+        settle(true);
       }, 300);
     } catch (err) {
       bootstrapLogger.warn(`failed to spawn editor ${command} for ${targetPath}: ${(err as Error).message}`);
@@ -83,8 +88,21 @@ const openInEditor = async (targetPath: string, editorPreference: string): Promi
   });
 };
 
+const broadcastToWindows = (channel: string, payload: unknown): void => {
+  BrowserWindow.getAllWindows().forEach((win) => {
+    if (!win.isDestroyed()) {
+      win.webContents.send(channel, payload);
+    }
+  });
+};
+
 const buildStartupErrorHtml = (appName: string): string => {
-  const safeName = appName.replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const safeName = appName
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 
   return `
     <html>
@@ -171,34 +189,27 @@ export const runApplicationBootstrap = async (
     });
 
     // Start the VM in the background if it's not already running
-    const windows = BrowserWindow.getAllWindows();
     currentAppLifecycleState = 'starting';
-    if (windows.length > 0) {
-      windows[0]?.webContents.send(ipcChannels.appLifecycleState, { state: currentAppLifecycleState });
-    }
+    broadcastToWindows(ipcChannels.appLifecycleState, { state: currentAppLifecycleState });
     const triggerStartupDiagnostics = () => {
       runDiagnostics({
         runtimePaths: context.runtimePaths,
         settingsRepository: {
-          get: async () => {
-            const settings = await settingsRepository.findAll();
-            return settings[0] || null;
-          },
+          get: async () => settingsRepository.get(),
         },
         appVersion: context.appVersion,
       }).then(async (report) => {
-        const windows = BrowserWindow.getAllWindows();
-        if (windows.length > 0) {
-          windows[0]?.webContents.send(ipcChannels.diagnosticsUpdated, report);
-        }
-        if (report.hasCriticalIssues) {
-          // Intentionally do not reset bench status to 'stopped'.
-          // With 'restart: unless-stopped', benches retain their state across VM reboots.
-        }
+        broadcastToWindows(ipcChannels.diagnosticsUpdated, report);
       }).catch((err) => bootstrapLogger.error('Initial background diagnostics failed', err));
     };
 
-    ensureRuntimeRunning().then(async () => {
+    ensureRuntimeRunning().then(async (ready) => {
+      if (!ready) {
+        bootstrapLogger.warn('Container runtime did not become ready on startup; skipping bench resume wait.');
+        currentAppLifecycleState = 'ready';
+        broadcastToWindows(ipcChannels.appLifecycleState, { state: currentAppLifecycleState });
+        return;
+      }
       // Once VM is running, ensure all benches marked as 'running' in the database have their processes started
       const benches = await repositories.benches.findAll();
       const taskPromises: Promise<void>[] = [];
@@ -213,17 +224,11 @@ export const runApplicationBootstrap = async (
         await Promise.allSettled(taskPromises);
       }
       currentAppLifecycleState = 'ready';
-      const currentWindows = BrowserWindow.getAllWindows();
-      if (currentWindows.length > 0) {
-        currentWindows[0]?.webContents.send(ipcChannels.appLifecycleState, { state: currentAppLifecycleState });
-      }
+      broadcastToWindows(ipcChannels.appLifecycleState, { state: currentAppLifecycleState });
     }).catch((error) => {
       bootstrapLogger.warn(`Failed to start VM on startup: ${error}`);
       currentAppLifecycleState = 'ready';
-      const currentWindows = BrowserWindow.getAllWindows();
-      if (currentWindows.length > 0) {
-        currentWindows[0]?.webContents.send(ipcChannels.appLifecycleState, { state: currentAppLifecycleState });
-      }
+      broadcastToWindows(ipcChannels.appLifecycleState, { state: currentAppLifecycleState });
     }).finally(() => {
       triggerStartupDiagnostics();
     });

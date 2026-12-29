@@ -109,8 +109,9 @@
           class="flex flex-row items-center gap-4 border-t border-outline-gray-1 pt-3"
         >
           <Switch
-            v-model="shareSshKeysEnabled"
+            :model-value="shareSshKeysEnabled"
             size="sm"
+            aria-label="Share SSH Keys with Benches"
             @update:model-value="onToggleSshKeys"
           />
           <div class="flex flex-col">
@@ -152,9 +153,9 @@
 </template>
 
 <script setup lang="ts">
-import { Alert, Button, Dialog, Switch, TabButtons, FormControl, ErrorMessage, debounce } from 'frappe-ui';
+import { Alert, Button, Dialog, Switch, TabButtons, FormControl, ErrorMessage } from 'frappe-ui';
 import ConfirmationDialog from '@frappe-local/renderer/components/dialogs/ConfirmationDialog.vue';
-import { computed, onMounted, ref, watch, markRaw } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch, markRaw } from 'vue';
 import { useCustomApps } from '@frappe-local/renderer/composables/data';
 import { useSshKeys } from '@frappe-local/renderer/composables/system';
 import GithubIcon from '../icons/GithubIcon.vue';
@@ -188,28 +189,42 @@ onMounted(async () => {
   }
 });
 
-const checkVisibility = debounce(async (url: string) => {
-  if (!url || appType.value !== 'github') {
-    isRepoPrivate.value = false;
-    isCheckingVisibility.value = false;
-    return;
+let visibilityTimer: ReturnType<typeof setTimeout> | null = null;
+const cancelVisibilityCheck = () => {
+  if (visibilityTimer) {
+    clearTimeout(visibilityTimer);
+    visibilityTimer = null;
   }
-  isCheckingVisibility.value = true;
-  try {
-    const isPublic = await window.frappeLocal?.checkGithubRepoVisibility(url);
-    if (source.value !== url) return;
-    isRepoPrivate.value = !isPublic;
-  } catch (err) {
-    console.error('Failed to check repo visibility:', err);
-    if (source.value !== url) return;
-    // Assume private if check fails so they can still see the SSH option
-    isRepoPrivate.value = true;
-  } finally {
-    if (source.value === url) {
+};
+
+const checkVisibility = (url: string) => {
+  cancelVisibilityCheck();
+  visibilityTimer = setTimeout(async () => {
+    visibilityTimer = null;
+    if (!url || appType.value !== 'github') {
+      isRepoPrivate.value = false;
       isCheckingVisibility.value = false;
+      return;
     }
-  }
-}, 500);
+    isCheckingVisibility.value = true;
+    try {
+      const isPublic = await window.frappeLocal?.checkGithubRepoVisibility(url);
+      if (source.value !== url) return;
+      isRepoPrivate.value = !isPublic;
+    } catch (err) {
+      console.error('Failed to check repo visibility:', err);
+      if (source.value !== url) return;
+      // Assume private if check fails so they can still see the SSH option
+      isRepoPrivate.value = true;
+    } finally {
+      if (source.value === url) {
+        isCheckingVisibility.value = false;
+      }
+    }
+  }, 500);
+};
+
+onBeforeUnmount(cancelVisibilityCheck);
 
 watch(source, (newVal) => {
   if (newVal && appType.value === 'github') {
@@ -223,21 +238,29 @@ watch(source, (newVal) => {
 
 const { showSshConfirmation, pendingSshValue, handleSshToggle, performSshSave } = useSshKeys();
 
-const onToggleSshKeys = async () => {
-  const settings = await window.frappeLocal?.getSettings();
-  if (settings && settings.shareSshKeys === shareSshKeysEnabled.value) {
+const onToggleSshKeys = async (nextValue: boolean) => {
+  const settings = await window.frappeLocal?.getSettings().catch(() => null);
+  if (settings && settings.shareSshKeys === nextValue) {
+    shareSshKeysEnabled.value = nextValue;
     return; // Ignore if the value hasn't actually changed in the backend
   }
-  await handleSshToggle(shareSshKeysEnabled.value);
+  await handleSshToggle(nextValue, async () => {
+    const ok = await performSshSave(nextValue, false);
+    if (ok) {
+      shareSshKeysEnabled.value = nextValue;
+    }
+  });
 };
 
 const onConfirmSshSave = async () => {
   showSshConfirmation.value = false;
-  await performSshSave(pendingSshValue.value, true);
+  const ok = await performSshSave(pendingSshValue.value, true);
+  if (ok) {
+    shareSshKeysEnabled.value = pendingSshValue.value;
+  }
 };
 
 const onCancelSshSave = () => {
-  shareSshKeysEnabled.value = !shareSshKeysEnabled.value;
   showSshConfirmation.value = false;
 };
 
@@ -262,6 +285,9 @@ const pickFolder = async () => {
 };
 
 watch(appType, () => {
+  cancelVisibilityCheck();
+  isCheckingVisibility.value = false;
+  isRepoPrivate.value = false;
   source.value = '';
   error.value = null;
 });

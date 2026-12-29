@@ -30,7 +30,7 @@ const binPath = isDev
   ? path.resolve(currentDirectory, '../../bin')
   : path.join(process.resourcesPath, 'bin');
 
-process.env.PATH = `${binPath}${path.delimiter}${process.env.PATH}`;
+process.env.PATH = process.env.PATH ? `${binPath}${path.delimiter}${process.env.PATH}` : binPath;
 process.title = APP_DISPLAY_NAME;
 app.setName(APP_DISPLAY_NAME);
 
@@ -138,6 +138,11 @@ const configureApplicationMenu = (): void => {
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 };
 
+let uiReadyHandlerRegistered = false;
+let windowListenersRegistered = false;
+let activeMainWindow: BrowserWindow | null = null;
+let resumeRefreshTimer: ReturnType<typeof setTimeout> | null = null;
+
 const createMainWindow = async (): Promise<void> => {
   mainLogger.info('creating main window');
   const appIconPath = getAppIconPath();
@@ -161,14 +166,40 @@ const createMainWindow = async (): Promise<void> => {
       preload: path.join(currentDirectory, 'preload.mjs'),
       contextIsolation: true,
       nodeIntegration: false,
+      sandbox: true,
       devTools: isDev,
     },
     ...(appIconPath ? { icon: appIconPath } : {}),
   });
 
-  ipcMain.handle('app:ui-ready', () => {
-    window.show();
-    window.webContents.send(ipcChannels.appLifecycleState, { state: currentAppLifecycleState });
+  activeMainWindow = window;
+
+  if (!uiReadyHandlerRegistered) {
+    uiReadyHandlerRegistered = true;
+    ipcMain.handle(ipcChannels.uiReady, () => {
+      if (!activeMainWindow || activeMainWindow.isDestroyed()) return;
+      activeMainWindow.show();
+      activeMainWindow.webContents.send(ipcChannels.appLifecycleState, { state: currentAppLifecycleState });
+    });
+  }
+
+  window.webContents.setWindowOpenHandler(({ url }) => {
+    try {
+      const parsed = new URL(url);
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+        void import('electron').then(({ shell }) => shell.openExternal(parsed.toString()));
+      }
+    } catch {
+      // Deny invalid URLs
+    }
+    return { action: 'deny' };
+  });
+
+  window.webContents.on('will-navigate', (event, url) => {
+    const devOrigin = process.env.VITE_DEV_SERVER_URL ? new URL(process.env.VITE_DEV_SERVER_URL).origin : null;
+    if (devOrigin && url.startsWith(devOrigin)) return;
+    if (url.startsWith('file://')) return;
+    event.preventDefault();
   });
 
   window.webContents.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL) => {
@@ -176,51 +207,81 @@ const createMainWindow = async (): Promise<void> => {
   });
 
   window.on('close', (event) => {
-    if (!isQuitting) {
+    if (!isQuitting && (appIconPath || process.platform === 'darwin')) {
       event.preventDefault();
       window.hide();
     }
   });
 
+  window.once('closed', () => {
+    if (resumeRefreshTimer) {
+      clearTimeout(resumeRefreshTimer);
+      resumeRefreshTimer = null;
+    }
+    if (activeMainWindow === window) {
+      activeMainWindow = null;
+    }
+  });
+
+  let recentCrashCount = 0;
+  let lastCrashAt = 0;
+  const reloadWithBackoff = () => {
+    if (window.isDestroyed()) return;
+    const now = Date.now();
+    if (now - lastCrashAt > 60_000) recentCrashCount = 0;
+    lastCrashAt = now;
+    recentCrashCount += 1;
+    if (recentCrashCount <= 3) {
+      mainLogger.info(`Reloading window due to crash (attempt ${recentCrashCount}/3)...`);
+      window.reload();
+    } else {
+      mainLogger.error('Window crashed repeatedly; stopping automatic reload.');
+    }
+  };
+
   window.webContents.on('render-process-gone', (_event, details) => {
     mainLogger.error(`renderer process exited: ${details.reason} (code: ${details.exitCode})`);
     if (details.reason !== 'clean-exit' && details.reason !== 'killed') {
-      mainLogger.info('Reloading window due to crash...');
-      window.reload();
+      reloadWithBackoff();
     }
   });
 
-  app.on('child-process-gone', (_event, details) => {
-    if (details.type === 'GPU' && details.reason !== 'clean-exit') {
-      mainLogger.error(`GPU process crashed: ${details.reason}. Reloading window to recover from white screen.`);
-      window.reload();
-    }
-  });
+  if (!windowListenersRegistered) {
+    windowListenersRegistered = true;
 
-  powerMonitor.on('resume', () => {
-    mainLogger.info('System resumed from sleep. Forcing UI refresh.');
-    
-    if (process.platform === 'win32') {
-      // The OS graphics context may not be fully ready immediately on resume.
-      // A small delay allows the GPU to be ready before we force a redraw.
-      setTimeout(() => {
-        if (window.isDestroyed()) return;
-        
-        // A visibility toggle often forces a new GPU surface allocation on Windows
-        if (window.isVisible()) {
-          window.hide();
-          window.show();
+    app.on('child-process-gone', (_event, details) => {
+      if (details.type === 'GPU' && details.reason !== 'clean-exit') {
+        mainLogger.error(`GPU process crashed: ${details.reason}. Reloading window to recover from white screen.`);
+        if (activeMainWindow && !activeMainWindow.isDestroyed()) {
+          activeMainWindow.reload();
         }
-        
-        // Slightly resizing forces Chromium to recalculate layout and repaint
-        const bounds = window.getBounds();
-        window.setBounds({ width: bounds.width + 1 });
-        window.setBounds(bounds);
-        
-        window.webContents.invalidate();
-      }, 1500); // 1.5 seconds delay gives the OS enough time to wake up fully
-    }
-  });
+      }
+    });
+
+    powerMonitor.on('resume', () => {
+      mainLogger.info('System resumed from sleep. Forcing UI refresh.');
+
+      if (process.platform === 'win32') {
+        if (resumeRefreshTimer) clearTimeout(resumeRefreshTimer);
+        resumeRefreshTimer = setTimeout(() => {
+          resumeRefreshTimer = null;
+          if (!activeMainWindow || activeMainWindow.isDestroyed()) return;
+          if (activeMainWindow.isMaximized() || activeMainWindow.isFullScreen()) {
+            activeMainWindow.webContents.invalidate();
+            return;
+          }
+          if (activeMainWindow.isVisible()) {
+            activeMainWindow.hide();
+            activeMainWindow.show();
+          }
+          const bounds = activeMainWindow.getBounds();
+          activeMainWindow.setBounds({ width: bounds.width + 1 });
+          activeMainWindow.setBounds(bounds);
+          activeMainWindow.webContents.invalidate();
+        }, 1500);
+      }
+    });
+  }
 
   window.webContents.on('before-input-event', (event, input) => {
     if (!isDev) {
@@ -298,69 +359,80 @@ if (hasSingleInstanceLock) {
   });
 }
 
-app.on('window-all-closed', () => {
-  mainLogger.info('all windows closed, but application will continue running in the background tray');
-});
+if (hasSingleInstanceLock) {
+  app.on('window-all-closed', () => {
+    mainLogger.info('all windows closed, but application will continue running in the background tray');
+  });
 
-let shouldStopBenchesOnQuit = true;
+  let shouldStopBenchesOnQuit = true;
 
-app.on('before-quit', (event) => {
-  if (forceQuit) {
-    isQuitting = true;
-    if (shouldStopBenchesOnQuit) {
-      void stopCaddyFrontDoor();
-    }
-    return;
-  }
-
-  event.preventDefault();
-
-  if (isPromptingQuit) return;
-  isPromptingQuit = true;
-
-  isRuntimeRunning().then((isRunning) => {
-    if (!isRunning) {
-      isPromptingQuit = false;
-      forceQuit = true;
-      app.quit();
+  app.on('before-quit', (event) => {
+    if (forceQuit) {
+      isQuitting = true;
       return;
     }
 
-    dialog.showMessageBox({
-      type: 'question',
-      buttons: ['Stop Benches & Quit', 'Keep Running & Quit', 'Cancel'],
-      defaultId: 0,
-      cancelId: 2,
-      title: 'Quit Frappe Local',
-      message: 'Do you want to stop the local enviornment and services?',
-      icon: getAppIconPath(),
-    }).then(async ({ response }) => {
-      isPromptingQuit = false;
-      if (response === 2) {
-        return;
-      }
-      
-      if (response === 0) {
-        mainLogger.info('User chose to stop benches on quit');
-        shouldStopBenchesOnQuit = true;
-        const windows = BrowserWindow.getAllWindows();
-        if (windows.length > 0) {
-          windows[0]?.show();
-          windows[0]?.webContents.send(ipcChannels.appLifecycleState, { state: 'stopping' });
-        }
-        await stopRuntime();
-      } else {
-        mainLogger.info('User chose to keep benches running on quit');
-        shouldStopBenchesOnQuit = false;
-      }
+    event.preventDefault();
 
-      forceQuit = true;
-      app.quit();
-    }).catch((err) => {
-      isPromptingQuit = false;
-      mainLogger.error('Failed to show quit dialog: ' + err);
-      forceQuit = true;
-      app.quit();
-    });
+    if (isPromptingQuit) return;
+    isPromptingQuit = true;
+
+    void (async () => {
+      try {
+        const isRunning = await isRuntimeRunning();
+        if (!isRunning) {
+          shouldStopBenchesOnQuit = true;
+          await stopCaddyFrontDoor().catch((err) => mainLogger.warn(`Failed to stop Caddy front door on quit: ${err}`));
+          forceQuit = true;
+          app.quit();
+          return;
+        }
+
+        const parentWindow = BrowserWindow.getAllWindows().find((candidate) => !candidate.isDestroyed());
+        const dialogOptions = {
+          type: 'question' as const,
+          buttons: ['Stop Benches & Quit', 'Keep Running & Quit', 'Cancel'],
+          defaultId: 0,
+          cancelId: 2,
+          title: 'Quit Frappe Local',
+          message: 'Do you want to stop the local environment and services?',
+          ...(getAppIconPath() ? { icon: getAppIconPath() } : {}),
+        };
+        const { response } = parentWindow
+          ? await dialog.showMessageBox(parentWindow, dialogOptions)
+          : await dialog.showMessageBox(dialogOptions);
+
+        if (response === 2) {
+          return;
+        }
+
+        if (response === 0) {
+          mainLogger.info('User chose to stop benches on quit');
+          shouldStopBenchesOnQuit = true;
+          const liveWindow = BrowserWindow.getAllWindows().find((candidate) => !candidate.isDestroyed());
+          if (liveWindow) {
+            liveWindow.show();
+            liveWindow.webContents.send(ipcChannels.appLifecycleState, { state: 'stopping' });
+          }
+          await stopCaddyFrontDoor().catch((err) => mainLogger.warn(`Failed to stop Caddy front door on quit: ${err}`));
+          await stopRuntime();
+        } else {
+          mainLogger.info('User chose to keep benches running on quit');
+          shouldStopBenchesOnQuit = false;
+        }
+
+        forceQuit = true;
+        app.quit();
+      } catch (err) {
+        mainLogger.error('Failed during quit handling: ' + err);
+        if (shouldStopBenchesOnQuit) {
+          await stopCaddyFrontDoor().catch(() => {});
+        }
+        forceQuit = true;
+        app.quit();
+      } finally {
+        isPromptingQuit = false;
+      }
+    })();
   });
-});
+}

@@ -487,21 +487,19 @@ export const fetchBenchApps = async (
     const customApp = customAppsList.find((candidate) => candidate.id === app || candidate.name === app);
     const appSlug = customApp ? customApp.name : app;
     let appSourceForDiscovery: string | undefined = customApp?.source;
-    onAttemptedInstall(appSlug);
     let getAppArgs: string[] = [];
 
     if (customApp) {
       if (customApp.type === 'local') {
-        // For local apps, we don't fetch them using get-app with URL.
-        // Instead, we just pip install -e /workspace/apps/${appSlug} or whatever path they are mapped to.
-        // Wait, Frappe uses standard python paths. 
-        // We will just tell bench to install it if it's not already installed.
-        // Actually `bench get-app` clones it. If it's already mapped via docker-compose into `/workspace/apps/${appSlug}`, we just need to install it.
+        onAttemptedInstall(appSlug);
         context.log('info', `[${index + 1}/${queue.length}] Installing local app ${appSlug}`, stepId);
         // We use pip install -e and yarn install in the app folder
         const pipArgs = composeExecArgs(projectName, 'frappe', ['bench', 'pip', 'install', '-e', `apps/${appSlug}`]);
         const pipResult = await execPromise(runtimeCmd, pipArgs, bench.path, (out: string) => context.log('info', out, stepId), runtimeEnv, { idleTimeout: 5 * 60 * 1000, maxTimeout: MAX_WALL_CLOCK_MS });
-        if (pipResult.code !== 0) throw new Error(`Failed to pip install local app ${appSlug}`);
+        if (pipResult.code !== 0) {
+          const detail = (pipResult.stderr || pipResult.stdout || `exit code ${pipResult.code}`).trim();
+          throw new Error(`Failed to pip install local app ${appSlug}: ${detail}`);
+        }
 
         // Add to apps.txt reliably via Node filesystem BEFORE building
         try {
@@ -513,17 +511,21 @@ export const fetchBenchApps = async (
               fs.writeFileSync(appsTxtPath, `${[...existingApps, appSlug].join('\n')}\n`, 'utf8');
             }
           }
-        } catch {
-          // ignore
+        } catch (err) {
+          context.log('warning', `Could not update apps.txt for ${appSlug}: ${errorMessage(err)}`, stepId);
         }
 
         // Try yarn install and build if package.json exists in root or frontend/ directory
-        const yarnCmds = [
-          `if [ -f apps/${appSlug}/package.json ]; then cd apps/${appSlug} && yarn install && (yarn build || true); fi`,
-          `if [ -f apps/${appSlug}/frontend/package.json ]; then cd /workspace/apps/${appSlug}/frontend && yarn install && yarn build; fi`
-        ].join(' && ');
-        const yarnArgs = composeExecArgs(projectName, 'frappe', ['sh', '-c', yarnCmds]);
-        await execPromise(runtimeCmd, yarnArgs, bench.path, (out: string) => context.log('info', out, stepId), runtimeEnv, { idleTimeout: 10 * 60 * 1000, maxTimeout: MAX_WALL_CLOCK_MS });
+        const yarnScript = [
+          'app_dir="/workspace/apps/$1"',
+          'if [ -f "$app_dir/package.json" ]; then (cd "$app_dir" && yarn install && (yarn build || true)) || exit $?; fi',
+          'if [ -f "$app_dir/frontend/package.json" ]; then (cd "$app_dir/frontend" && yarn install && yarn build) || exit $?; fi',
+        ].join('; ');
+        const yarnArgs = composeExecArgs(projectName, 'frappe', ['sh', '-c', yarnScript, '_', appSlug]);
+        const yarnRes = await execPromise(runtimeCmd, yarnArgs, bench.path, (out: string) => context.log('info', out, stepId), runtimeEnv, { idleTimeout: 10 * 60 * 1000, maxTimeout: MAX_WALL_CLOCK_MS });
+        if (yarnRes.code !== 0) {
+          context.log('warning', `Frontend build reported an issue for local app ${appSlug}: ${(yarnRes.stderr || yarnRes.stdout || `exit code ${yarnRes.code}`).trim()}`, stepId);
+        }
 
         // Build standard Frappe assets (public/js, public/css) for local app
         context.log('info', `Building standard assets for local app ${appSlug}...`, stepId);
@@ -577,6 +579,7 @@ export const fetchBenchApps = async (
           );
         }
         context.log('info', `[${index + 1}/${queue.length}] Fetching custom app ${appSlug} via bench get-app (${appBranch}${shouldOverwrite ? ', overwrite' : ''})`, stepId);
+        onAttemptedInstall(appSlug);
         getAppArgs = ['get-app', ...(shouldOverwrite ? ['--overwrite'] : []), '--branch', appBranch, appSource];
       }
     } else {
@@ -603,6 +606,7 @@ export const fetchBenchApps = async (
       }
 
       context.log('info', `[${index + 1}/${queue.length}] Fetching app ${app} via bench get-app (${appBranch}${shouldOverwrite ? ', overwrite' : ''})`, stepId);
+      onAttemptedInstall(appSlug);
       getAppArgs = ['get-app', ...(shouldOverwrite ? ['--overwrite'] : []), '--branch', appBranch, appSource];
     }
 
@@ -650,12 +654,9 @@ export const fetchBenchApps = async (
 
           if (fs.existsSync(appsTxtPath)) {
             const appSlugLower = appSlug.toLowerCase();
-            let existingApps = fs.readFileSync(appsTxtPath, 'utf8').split(/\r?\n/).map(l => l.trim()).filter(Boolean);
-            existingApps = existingApps.filter((a) => {
-              const lower = a.toLowerCase();
-              return lower !== appSlugLower && !lower.includes(appSlugLower) && !lower.startsWith('http');
-            });
-            fs.writeFileSync(appsTxtPath, existingApps.length > 0 ? `${existingApps.join('\n')}\n` : '', 'utf8');
+            const existingApps = fs.readFileSync(appsTxtPath, 'utf8').split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+            const filteredApps = existingApps.filter((a) => a.toLowerCase() !== appSlugLower);
+            fs.writeFileSync(appsTxtPath, filteredApps.length > 0 ? `${filteredApps.join('\n')}\n` : '', 'utf8');
           }
         }
       } catch (cleanupErr) {
@@ -752,7 +753,7 @@ export const orchestrateBenchAppChanges = (
   bench: Bench,
   benchesRepo: { update: (id: string, payload: Partial<Bench>) => Promise<Bench | null> },
   appCatalogRepo: { findById?: (id: string) => Promise<AppCatalogItem | null> } | undefined,
-  customAppsRepo: { findAll?: () => Promise<CustomAppItem[]> } | undefined,
+  customAppsRepo: { findAll?: () => Promise<CustomAppItem[]>; create?: (input: CreateCustomAppInput) => Promise<CustomAppItem> } | undefined,
   shareSshKeys: boolean = false,
   previousApps: readonly string[],
   nextApps: readonly string[],
@@ -769,6 +770,7 @@ export const orchestrateBenchAppChanges = (
   const actionVerb = delta.install.length > 0 ? 'Get' : 'Remove';
 
   let attemptedInstallAppIds: string[] = [];
+  let cleanupCompleted = false;
   let recoveryEnv: {
     command: string;
     projectName: string;
@@ -776,14 +778,18 @@ export const orchestrateBenchAppChanges = (
   } | null = null;
 
   const cleanupFailedBenchAppInstall = async (context: TaskExecutionContext) => {
-    if (attemptedInstallAppIds.length > 0) {
+    if (cleanupCompleted) return;
+    cleanupCompleted = true;
+    const appsToRollback = [...attemptedInstallAppIds];
+    attemptedInstallAppIds = [];
+    if (appsToRollback.length > 0) {
       try {
         if (!context.signal.aborted) {
           context.startStep('rollback-apps', 'Rollback apps');
         }
 
         if (recoveryEnv) {
-          for (const app of attemptedInstallAppIds) {
+          for (const app of appsToRollback) {
             const uninstallResult = await execPromise(
               recoveryEnv.command,
               composeBenchArgs(recoveryEnv.projectName, ['pip', 'uninstall', '-y', app]),
@@ -808,7 +814,7 @@ export const orchestrateBenchAppChanges = (
 
         await cleanupBenchAppArtifacts(
           bench.path,
-          attemptedInstallAppIds,
+          appsToRollback,
           context.signal.aborted ? { log: () => undefined } : context,
           'rollback-apps',
           recoveryEnv ? { projectName: recoveryEnv.projectName, runtimeCmd: recoveryEnv.command, runtimeEnv: recoveryEnv.runtimeEnv } : undefined
@@ -961,8 +967,9 @@ export const orchestrateBenchAppChanges = (
           context.completeStep('pause-bench', 'No background processes to pause');
         }
 
+        let fetchedApps: string[] = [];
         if (delta.install.length > 0) {
-          const fetchedApps = await fetchBenchApps(context, {
+          fetchedApps = await fetchBenchApps(context, {
             stepId: 'install-apps',
             stepStartDesc: `Installing ${delta.install.length} app${delta.install.length === 1 ? '' : 's'}`,
             stepCompleteDesc: 'Selected apps installed',
@@ -978,13 +985,12 @@ export const orchestrateBenchAppChanges = (
             },
             overwriteApps,
           });
-          delta.next = Array.from(new Set([...delta.next, ...fetchedApps]));
         }
 
+        const removedAppSlugs: string[] = [];
         if (delta.remove.length > 0) {
           context.startStep('remove-apps', `Remove ${delta.remove.length} app${delta.remove.length === 1 ? '' : 's'}`);
           const customAppsList = customAppsRepo?.findAll ? await customAppsRepo.findAll() : [];
-          const removedAppSlugs: string[] = [];
 
           for (const app of delta.remove) {
             const customApp = customAppsList.find((c) => c.id === app || c.name === app);
@@ -1019,11 +1025,18 @@ export const orchestrateBenchAppChanges = (
           context.completeStep('remove-apps', 'Selected apps removed');
         }
 
-        const persistedBench = await benchesRepo.update(bench.id, { apps: delta.next });
+        const removedKeySet = new Set(
+          [...delta.remove, ...removedAppSlugs].map((entry) => entry.trim().toLowerCase())
+        );
+        const finalBenchApps = Array.from(new Set([...delta.next, ...fetchedApps])).filter(
+          (entry) => !removedKeySet.has(entry.trim().toLowerCase())
+        );
+        const persistedBench = await benchesRepo.update(bench.id, { apps: finalBenchApps });
         if (!persistedBench) {
           throw new Error(`Failed to persist updated apps for bench ${bench.name}.`);
         }
 
+        context.startStep('apps', 'Finalize apps');
         context.completeStep('apps', 'Bench apps updated');
       } catch (error) {
         await cleanupFailedBenchAppInstall(context);

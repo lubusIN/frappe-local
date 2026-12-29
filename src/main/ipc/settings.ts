@@ -97,10 +97,10 @@ export const registerSettingsIpc = (
     
     if (
       payload.breweryUrl !== undefined &&
-      payload.breweryUrl !== current?.breweryUrl &&
+      payload.breweryUrl.trim() !== current?.breweryUrl?.trim() &&
       repositories.appCatalog.sync
     ) {
-      syncAppCatalogFromBrewery(updated.breweryUrl, { sync: repositories.appCatalog.sync }).catch((err) => {
+      syncAppCatalogFromBrewery(updated.breweryUrl, repositories.appCatalog).catch((err) => {
         mainLogger.warn(`Background brewery catalog sync on settings change failed: ${err}`);
       });
     }

@@ -5,7 +5,7 @@ if [ ! -t 0 ]; then
   return 0
 fi
 
-SYSDPID="$(ps -eo cmd,pid | grep -m 1 '^/lib/systemd/systemd' | awk '{print $2}')"
+SYSDPID="$(ps -eo pid,args | grep -m 1 '[[:space:]]/lib/systemd/systemd' | awk '{print $1}')"
 if [ -n "$SYSDPID" ] && [ "$SYSDPID" != "1" ]; then
   cat /etc/wslmotd
   /usr/local/bin/enterns

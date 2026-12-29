@@ -377,7 +377,8 @@ const frappeDisplayVersion = computed(() => {
 
 const latestTask = computed(() => {
   if (props.tasks.length === 0) return null;
-  return [...props.tasks].sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime())[0] ?? null;
+  const sorted = [...props.tasks].sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp));
+  return sorted.find((t) => t.status === 'failure') ?? sorted[0] ?? null;
 });
 
 const copyPath = async () => {

@@ -24,8 +24,9 @@ const FRAPPE_LOCAL_MACHINE_NAME = 'frappe-local';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const repoRoot = path.resolve(__dirname, '..');
-const composeBinary = path.join(repoRoot, 'bin', 'docker-compose');
-const podmanBinary = path.join(repoRoot, 'bin', 'podman');
+const binaryExt = process.platform === 'win32' ? '.exe' : '';
+const composeBinary = path.join(repoRoot, 'bin', `docker-compose${binaryExt}`);
+const podmanBinary = path.join(repoRoot, 'bin', `podman${binaryExt}`);
 
 const run = (command, args, cwd) => {
   const result = spawnSync(command, args, {
@@ -113,7 +114,7 @@ if (networkNames.length > 0) {
   runBestEffort('remove frappe-local networks', podmanBinary, ['network', 'rm', ...networkNames]);
 }
 
-const machineNames = listPodmanNames(['machine', 'list', '--format', '{{.Name}}']);
+const machineNames = listPodmanNames(['machine', 'list', '--format', '{{.Name}}']).map((name) => name.replace(/\*$/, ''));
 if (machineNames.includes(FRAPPE_LOCAL_MACHINE_NAME)) {
   runBestEffort(
     `destroy Podman machine ${FRAPPE_LOCAL_MACHINE_NAME}`,
@@ -152,6 +153,7 @@ const freshSnapshot = {
   sites: [],
   settings: null,
   appCatalog: [],
+  customApps: [],
 };
 
 fs.writeFileSync(storageFilePath, JSON.stringify(freshSnapshot, null, 2), 'utf8');

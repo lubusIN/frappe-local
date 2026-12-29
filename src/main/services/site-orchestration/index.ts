@@ -1,7 +1,7 @@
 import path from 'node:path';
 import fs from 'node:fs';
 import { errorMessage, filterNonCoreApps, humanizeCreateFailure, isLikelyOutOfMemory } from '@frappe-local/shared/core';
-import { execPromise, getBinaryPath } from '@frappe-local/main/utils';
+import { DEFAULT_HTTP_PORT, execPromise, getBinaryPath, redactCommandArgs } from '@frappe-local/main/utils';
 
 import type { AppCatalogItem, Bench, CreateCustomAppInput, CustomAppItem, Site } from '@frappe-local/shared/domain';
 import type { SiteCreateInput } from '@frappe-local/shared/core';
@@ -73,7 +73,10 @@ export const orchestrateSiteCreation = async (
 
   const projectName = getComposeProjectName(bench.id);
 
+  let cleanupCreateCompleted = false;
   const cleanupFailedCreate = async (context: TaskExecutionContext) => {
+    if (cleanupCreateCompleted) return;
+    cleanupCreateCompleted = true;
     context.startStep('cleanup', 'Clean up');
     const runtimeCmd = getBinaryPath('docker-compose');
     const runtimeEnv = await getRuntimeEnv();
@@ -83,7 +86,7 @@ export const orchestrateSiteCreation = async (
       const dropArgs = composeBenchArgs(projectName, [
         'drop-site',
         '--no-backup',
-        '--db-root-username', 'root',
+        '--db-root-username', DATABASE_CREDENTIALS.DB_ROOT_USERNAME,
         '--db-root-password', dbPassword,
         '--force',
         input.name,
@@ -161,7 +164,7 @@ export const orchestrateSiteCreation = async (
           input.name
         ].filter(Boolean));
 
-        context.log('info', `Running: ${runtimeCmd} ${args.join(' ')}`, 'new-site');
+        context.log('info', `Running: ${runtimeCmd} ${redactCommandArgs(args).join(' ')}`, 'new-site');
 
         const { code, stderr, stdout } = await execPromise(
           runtimeCmd,
@@ -185,7 +188,7 @@ export const orchestrateSiteCreation = async (
         const siteEnv: SiteCommandEnv = { projectName, benchPath: bench.path, runtimeCmd, runtimeEnv };
         await migrateSite(context, input.name, siteEnv);
         await clearSiteCaches(context, input.name, siteEnv);
-        await ensureBenchSocketioPort(bench.path, bench.httpPort ?? 8000, context, 'new-site', { projectName, runtimeCmd, runtimeEnv });
+        await ensureBenchSocketioPort(bench.path, bench.httpPort ?? DEFAULT_HTTP_PORT, context, 'new-site', { projectName, runtimeCmd, runtimeEnv });
         await restartBenchProcesses(siteEnv, context);
 
         const updatedSite = await dependencies.sites.update(createdSite.id, { status: 'ready' });
@@ -278,13 +281,13 @@ export const orchestrateSiteDeletion = async (
         const args = composeBenchArgs(projectName, [
           'drop-site',
           '--no-backup',
-          '--db-root-username', 'root',
+          '--db-root-username', DATABASE_CREDENTIALS.DB_ROOT_USERNAME,
           '--db-root-password', dbPassword,
           '--force',
           site.name
         ]);
 
-        context.log('info', `Running: ${runtimeCmd} ${args.join(' ')}`, 'drop-site');
+        context.log('info', `Running: ${runtimeCmd} ${redactCommandArgs(args).join(' ')}`, 'drop-site');
 
         try {
           const { code, stderr } = await execPromise(
@@ -323,7 +326,7 @@ export const orchestrateSiteDeletion = async (
               await fs.promises.rm(siteFolderPath, { recursive: true, force: true });
             }
           }
-          await ensureBenchSocketioPort(bench.path, bench.httpPort ?? 8000, context, 'rm-dir', { projectName, runtimeCmd, runtimeEnv });
+          await ensureBenchSocketioPort(bench.path, bench.httpPort ?? DEFAULT_HTTP_PORT, context, 'rm-dir', { projectName, runtimeCmd, runtimeEnv });
           if (bench.status === 'running') {
             const siteEnv: SiteCommandEnv = { projectName, benchPath: bench.path, runtimeCmd, runtimeEnv };
             await restartBenchProcesses(siteEnv, context).catch((err) =>
@@ -485,8 +488,12 @@ export const orchestrateSiteAppsUpdate = (
 ): void => {
   const taskRunner = getTaskRunner();
 
-  const installDelta = targetApps.filter((app) => !site.apps.includes(app));
-  const uninstallDelta = site.apps.filter((app) => !targetApps.includes(app));
+  const normalizedTarget = new Set(targetApps.map((app) => app.trim().toLowerCase()));
+  const normalizedExisting = new Set(site.apps.map((app) => app.trim().toLowerCase()));
+  const installDelta = targetApps.filter((app) => !normalizedExisting.has(app.trim().toLowerCase()));
+  const uninstallDelta = site.apps.filter(
+    (app) => app.trim().toLowerCase() !== 'frappe' && !normalizedTarget.has(app.trim().toLowerCase())
+  );
   
   if (installDelta.length === 0 && uninstallDelta.length === 0) return;
 
@@ -494,11 +501,18 @@ export const orchestrateSiteAppsUpdate = (
   const actionVerb = installDelta.length > 0 ? 'Install' : 'Uninstall';
   
   let recoveryEnv: SiteCommandEnv | null = null;
+  let cleanupCompleted = false;
   const attemptedInstalls: string[] = [];
   const attemptedUninstalls: string[] = [];
 
   const cleanupFailedSiteAppUpdate = async (context: TaskExecutionContext) => {
-    if (recoveryEnv && (attemptedInstalls.length > 0 || attemptedUninstalls.length > 0)) {
+    if (cleanupCompleted) return;
+    cleanupCompleted = true;
+    const toUninstall = [...attemptedInstalls];
+    const toReinstall = [...attemptedUninstalls];
+    attemptedInstalls.length = 0;
+    attemptedUninstalls.length = 0;
+    if (recoveryEnv && (toUninstall.length > 0 || toReinstall.length > 0)) {
       const logRecovery = (level: 'info' | 'warning', message: string) => {
         if (!context.signal.aborted) {
           context.log(level, message, 'rollback-apps');
@@ -510,7 +524,7 @@ export const orchestrateSiteAppsUpdate = (
           context.startStep('rollback-apps', 'Rollback apps');
         }
 
-        for (const app of [...attemptedInstalls].reverse()) {
+        for (const app of toUninstall.reverse()) {
           const rollbackResult = await execPromise(
             recoveryEnv.runtimeCmd,
             composeBenchSiteArgs(recoveryEnv.projectName, site.name, ['uninstall-app', app, '--yes', '--no-backup']),
@@ -524,7 +538,7 @@ export const orchestrateSiteAppsUpdate = (
           }
         }
 
-        for (const app of [...attemptedUninstalls].reverse()) {
+        for (const app of toReinstall.reverse()) {
           const rollbackResult = await execPromise(
             recoveryEnv.runtimeCmd,
             composeBenchSiteArgs(recoveryEnv.projectName, site.name, ['install-app', app]),
@@ -688,14 +702,18 @@ export const orchestrateSiteAppsUpdate = (
             }
           }
 
-          context.startStep('install-apps', `Install ${installDelta.length} app${installDelta.length === 1 ? '' : 's'}`);
+          const orderedInstallQueue = plan.orderedApps.length > 0
+            ? plan.orderedApps.filter((slug) => !normalizedExisting.has(slug.trim().toLowerCase()))
+            : installDelta;
+          context.startStep('install-apps', `Install ${orderedInstallQueue.length} app${orderedInstallQueue.length === 1 ? '' : 's'}`);
 
-          for (const app of installDelta) {
+          for (const app of orderedInstallQueue) {
             context.throwIfCancelled();
             const customApp = customAppsList.find((c) => c.id === app || c.name === app);
             const appSlug = customApp ? customApp.name : app;
-            attemptedInstalls.push(appSlug);
             context.log('info', `Installing app ${appSlug} on ${site.name}`, 'install-apps');
+            // Track before execution because Frappe install-app can leave partial DB state when it fails.
+            attemptedInstalls.push(appSlug);
 
             const args = composeBenchSiteArgs(projectName, site.name, ['install-app', appSlug]);
 
@@ -724,8 +742,9 @@ export const orchestrateSiteAppsUpdate = (
             context.throwIfCancelled();
             const customApp = customAppsList.find((c) => c.id === app || c.name === app);
             const appSlug = customApp ? customApp.name : app;
-            attemptedUninstalls.push(appSlug);
             context.log('info', `Uninstalling app ${appSlug} from ${site.name}`, 'uninstall-apps');
+            // Track before execution because partial uninstalls still need rollback recovery.
+            attemptedUninstalls.push(appSlug);
 
             // Proactively purge pending jobs to avoid QueueOverloaded errors in local dev environments
             const purgeArgs = composeBenchSiteArgs(projectName, site.name, ['purge-jobs']);
@@ -738,11 +757,11 @@ export const orchestrateSiteAppsUpdate = (
                 bench.path,
                 (out) => context.log('info', out, 'uninstall-apps'),
                 runtimeEnv,
-                { idleTimeout: IDLE_TIMEOUT_MS, maxTimeout: MAX_WALL_CLOCK_MS }
+                { idleTimeout: QUICK_IDLE_TIMEOUT_MS, maxTimeout: QUICK_MAX_TIMEOUT_MS }
               );
             } catch (err) {
               // Ignore failure of purge-jobs (e.g. if the command is not supported on older frappe versions)
-              context.log('warning', `Failed to purge jobs: ${String(err)}`, 'uninstall-apps');
+              context.log('warning', `Failed to purge jobs: ${errorMessage(err)}`, 'uninstall-apps');
             }
 
             const args = composeBenchSiteArgs(projectName, site.name, ['uninstall-app', appSlug, '--yes', '--no-backup']);
@@ -812,7 +831,6 @@ export const orchestrateSiteAppsUpdate = (
         if (!context.signal.aborted) {
           context.log('error', `Failed to update site apps: ${errorMessage(error)}`, 'apps');
         }
-        await dependencies.sites.update(site.id, { status: site.status });
         throw error;
       }
     },

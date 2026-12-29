@@ -13,6 +13,7 @@
           <img
             v-if="app.icon && !imageError"
             :src="app.icon"
+            alt=""
             class="size-full object-cover"
             @error="imageError = true"
           >
@@ -269,7 +270,7 @@ const ipc = useIpc();
 const imageError = ref(false);
 
 watch(
-  () => props.app?.id,
+  () => [props.app?.id, props.app?.icon],
   () => {
     imageError.value = false;
   }

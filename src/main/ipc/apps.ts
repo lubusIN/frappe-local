@@ -58,14 +58,21 @@ export const registerAppsIpc = (
     }
 
     let folderName = customApp?.name || appName;
-    if (fs.existsSync(path.join(bench.path, 'apps'))) {
-      const dirs = fs.readdirSync(path.join(bench.path, 'apps'));
+    const appsDir = path.join(bench.path, 'apps');
+    if (fs.existsSync(appsDir)) {
+      const dirs = fs.readdirSync(appsDir);
+      const normalizedTarget = (customApp?.name || appName).replace(/[-_]/g, '').toLowerCase();
       const target = dirs.find((d) => d === customApp?.name || d === appName)
         || dirs.find((d) => d.toLowerCase() === (customApp?.name || appName).toLowerCase())
-        || dirs.find((d) => d.replace(/[-_]/g, '').toLowerCase() === (customApp?.name || appName).replace(/[-_]/g, '').toLowerCase());
+        || dirs.find((d) => d.replace(/[-_]/g, '').toLowerCase() === normalizedTarget);
       if (target) {
         folderName = target;
       }
+    }
+
+    if (!folderName || folderName === '.' || folderName === '..' || folderName.includes('/') || folderName.includes('\\')) {
+      mainLogger.warn(`Rejected invalid app folder name for editor launch: ${appName}`);
+      return false;
     }
 
     if (inContainer) {
@@ -95,7 +102,12 @@ export const registerAppsIpc = (
       }
     }
 
-    const appFolderPath = path.join(bench.path, 'apps', folderName);
+    const resolvedAppsDir = path.resolve(bench.path, 'apps');
+    const appFolderPath = path.resolve(resolvedAppsDir, folderName);
+    if (!appFolderPath.startsWith(`${resolvedAppsDir}${path.sep}`)) {
+      mainLogger.warn(`Blocked path traversal attempt in appsOpenInEditor: ${appName}`);
+      return false;
+    }
     if (fs.existsSync(appFolderPath)) {
       return operations.openInEditor(appFolderPath);
     }

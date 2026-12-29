@@ -6,8 +6,11 @@ const MAX_PORT = 65535;
 const normalizePort = (port: number): number => Math.trunc(port);
 
 export const isTcpPortFree = async (port: number, host = '127.0.0.1'): Promise<boolean> => {
+  if (!Number.isFinite(port)) {
+    return false;
+  }
   const normalizedPort = normalizePort(port);
-  if (normalizedPort < MIN_PORT || normalizedPort > MAX_PORT) {
+  if (!Number.isInteger(normalizedPort) || normalizedPort < MIN_PORT || normalizedPort > MAX_PORT) {
     return false;
   }
 

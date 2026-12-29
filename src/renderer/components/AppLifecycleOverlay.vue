@@ -18,9 +18,7 @@ onMounted(() => {
         startTime.value = Date.now();
       }
       state.value = event.state;
-      if (event.message) {
-        message.value = event.message;
-      }
+      message.value = event.message ?? '';
     });
   }
 });
@@ -36,6 +34,8 @@ onUnmounted(() => {
   <Teleport to="body">
     <div
       v-if="state !== 'ready'"
+      role="alertdialog"
+      aria-modal="true"
       class="fixed inset-0 z-[9999] bg-surface-base/90 flex flex-col items-center justify-center backdrop-blur-sm"
     >
       <Logo class="w-24 h-24 mb-6 text-ink-gray-9 animate-pulse" />

@@ -8,6 +8,7 @@ const fixing = ref(false);
 const resetting = ref(false);
 const error = ref<string | null>(null);
 let initialized = false;
+let disposeDiagnosticsListener: (() => void) | null = null;
 
 export const useDiagnostics = () => {
 
@@ -73,13 +74,18 @@ export const useDiagnostics = () => {
     if (initialized) return;
     initialized = true;
     const ipc = useIpc();
-    ipc.getLastDiagnosticsReport().then((last) => {
-      if (last) {
-        report.value = last;
-      }
-    });
+    ipc.getLastDiagnosticsReport()
+      .then((last) => {
+        if (last && !report.value) {
+          report.value = last;
+        }
+      })
+      .catch((err) => {
+        error.value = String(err);
+      });
 
-    ipc.onDiagnosticsUpdated((newReport) => {
+    disposeDiagnosticsListener?.();
+    disposeDiagnosticsListener = ipc.onDiagnosticsUpdated((newReport) => {
       report.value = newReport;
     });
   });

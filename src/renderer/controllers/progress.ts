@@ -126,6 +126,11 @@ export const detectProgressTaskResource = (taskName: string): ProgressTaskResour
   return 'system';
 };
 
+const parseTimestampMs = (value: string): number => {
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? parsed : 0;
+};
+
 export const upsertProgressTask = (
   tasks: ProgressTaskSummary[],
   event: TaskProgressEvent
@@ -155,15 +160,15 @@ export const upsertProgressTask = (
     startedAt: existing?.startedAt ?? (event.status === 'running' ? event.timestamp : null),
     timestamp: event.timestamp,
     errorCode: event.errorCode ?? existing?.errorCode ?? null,
-    resource: payloadResource ?? detectProgressTaskResource(event.taskName),
-    resourceId: event.resource?.id ?? null,
-    cancellable: event.cancellable,
-    cancellableAfterMs: event.cancellableAfterMs,
+    resource: payloadResource ?? existing?.resource ?? detectProgressTaskResource(event.taskName),
+    resourceId: event.resource?.id ?? existing?.resourceId ?? null,
+    cancellable: event.cancellable ?? existing?.cancellable,
+    cancellableAfterMs: event.cancellableAfterMs ?? existing?.cancellableAfterMs,
   };
 
   const withoutCurrent = tasks.filter((item) => item.taskId !== event.taskId);
   const sorted = [next, ...withoutCurrent].sort(
-    (left, right) => Date.parse(right.timestamp) - Date.parse(left.timestamp)
+    (left, right) => parseTimestampMs(right.timestamp) - parseTimestampMs(left.timestamp)
   );
   return sorted.slice(0, MAX_TASKS);
 };
@@ -188,7 +193,7 @@ export const filterProgressTasks = (
       return false;
     }
 
-    if (state.recentOnly && now - Date.parse(task.timestamp) > RECENT_WINDOW_MS) {
+    if (state.recentOnly && now - parseTimestampMs(task.timestamp) > RECENT_WINDOW_MS) {
       return false;
     }
 
@@ -219,7 +224,7 @@ export const countProgressTaskStatuses = (
   now = Date.now()
 ) => {
   const scoped = recentOnly
-    ? tasks.filter((task) => now - Date.parse(task.timestamp) <= RECENT_WINDOW_MS)
+    ? tasks.filter((task) => now - parseTimestampMs(task.timestamp) <= RECENT_WINDOW_MS)
     : tasks;
 
   const counts = {
@@ -258,7 +263,7 @@ export const sortProgressTasksActiveFirst = (
     if (leftActive !== rightActive) {
       return rightActive - leftActive;
     }
-    return Date.parse(right.timestamp) - Date.parse(left.timestamp);
+    return parseTimestampMs(right.timestamp) - parseTimestampMs(left.timestamp);
   });
 
 export const findUnhandledFailedTask = (
@@ -292,35 +297,72 @@ export const findUnhandledSuccessfulTasks = (
   );
 };
 
+export const canCancelProgressTask = (
+  task: Pick<ProgressTaskSummary, 'status' | 'cancellable' | 'cancellableAfterMs' | 'startedAt' | 'createdAt'>,
+  nowMs = Date.now()
+): boolean => {
+  if (task.status !== 'running' && task.status !== 'queued') return false;
+  if (task.cancellable !== false) return true;
+  if (task.cancellableAfterMs == null) return false;
+  if (task.status !== 'running') return false;
+
+  const baseline = task.startedAt ? parseTimestampMs(task.startedAt) : 0;
+  if (!baseline) return false;
+  return nowMs - baseline >= task.cancellableAfterMs;
+};
+
 export const createProgressCenterController = (
   ipc: ProgressCenterBridge,
   state: ProgressCenterState = createDefaultProgressCenterState()
 ) => {
   let disposeListener: (() => void) | null = null;
+  let lifecycleQueue: Promise<void> = Promise.resolve();
 
-  const connect = async (): Promise<void> => {
-    if (disposeListener) return; // Already connected or connecting
-
-    state.loading = true;
-    state.error = null;
-
-    try {
-      disposeListener = ipc.onTaskRunnerProgress((event) => {
-        state.tasks = upsertProgressTask(state.tasks, event);
-      });
-      await ipc.subscribeTaskRunnerEvents();
-    } catch (error) {
-      state.error = error instanceof Error ? error.message : String(error);
-    } finally {
-      state.loading = false;
-    }
+  const enqueue = (operation: () => Promise<void>): Promise<void> => {
+    const next = lifecycleQueue.then(operation, operation);
+    lifecycleQueue = next.catch(() => {});
+    return next;
   };
 
-  const disconnect = async (): Promise<void> => {
-    disposeListener?.();
-    disposeListener = null;
-    await ipc.unsubscribeTaskRunnerEvents();
-  };
+  const connect = (): Promise<void> =>
+    enqueue(async () => {
+      if (disposeListener) return;
+
+      state.loading = true;
+      state.error = null;
+
+      try {
+        disposeListener = ipc.onTaskRunnerProgress((event) => {
+          state.tasks = upsertProgressTask(state.tasks, event);
+        });
+        await ipc.subscribeTaskRunnerEvents();
+      } catch (error) {
+        disposeListener?.();
+        disposeListener = null;
+        state.error = error instanceof Error ? error.message : String(error);
+      } finally {
+        state.loading = false;
+      }
+    });
+
+  const disconnect = (): Promise<void> =>
+    enqueue(async () => {
+      if (!disposeListener) {
+        try {
+          await ipc.unsubscribeTaskRunnerEvents();
+        } catch {
+          // Best-effort unsubscribe
+        }
+        return;
+      }
+      disposeListener();
+      disposeListener = null;
+      try {
+        await ipc.unsubscribeTaskRunnerEvents();
+      } catch {
+        // Best-effort unsubscribe
+      }
+    });
 
   return {
     state,

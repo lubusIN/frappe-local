@@ -100,6 +100,19 @@ export const detectAvailableTerminals = async (): Promise<AvailableTerminal[]> =
   return terminals;
 };
 
+const sanitizeScriptName = (name: string): string =>
+  name.replace(/[^a-zA-Z0-9._-]+/g, '_').replace(/^\.+/, '_').slice(0, 120) || 'shell';
+
+const stripControlChars = (value: string): string => value.replace(/[\r\n\0]+/g, ' ').trim();
+
+const escapeShSingle = (value: string): string => `'${value.replace(/'/g, "'\\''")}'`;
+
+const escapeAppleScriptString = (value: string): string =>
+  value.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+
+const escapeBatchValue = (value: string): string =>
+  value.replace(/[\r\n\0]/g, '').replace(/%/g, '%%').replace(/"/g, '""');
+
 const launchShellScript = async (
   scriptName: string,
   scriptComment: string,
@@ -107,31 +120,32 @@ const launchShellScript = async (
   benchPath: string,
   terminalPreference = 'default'
 ): Promise<void> => {
-  const pref = terminalPreference.trim() || 'default';
+  const pref = stripControlChars(terminalPreference) || 'default';
+  const safeScriptName = sanitizeScriptName(scriptName);
+  const safeComment = stripControlChars(scriptComment);
 
   if (process.platform === 'darwin') {
-    const scriptPath = join(getShellsDir(), `${scriptName}.command`);
-    const script = `#!/bin/bash\n# ${scriptComment}\n${command}\n`;
-    writeFileSync(scriptPath, script);
-    chmodSync(scriptPath, '755');
+    const scriptPath = join(getShellsDir(), `${safeScriptName}.command`);
+    const script = `#!/bin/bash\n# ${safeComment}\n${command}\n`;
+    writeFileSync(scriptPath, script, { mode: 0o700 });
+    chmodSync(scriptPath, 0o700);
 
     if (pref === 'default' || pref === 'Terminal') {
-      await execAsync(`open -a Terminal "${scriptPath}"`);
+      await launchDetached('open', ['-a', 'Terminal', scriptPath]);
     } else if (pref === 'iTerm' || pref === 'iTerm2') {
-      const appleScript = `tell application "iTerm"\n  activate\n  if (count of windows) = 0 then\n    create window with default profile command "${scriptPath}"\n  else\n    tell current window\n      create tab with default profile command "${scriptPath}"\n    end tell\n  end if\nend tell`;
-      await execAsync(`osascript -e '${appleScript.replace(/'/g, "'\\''")}'`);
+      const escapedScriptPath = escapeAppleScriptString(scriptPath);
+      const appleScript = `tell application "iTerm"\n  activate\n  if (count of windows) = 0 then\n    create window with default profile command "${escapedScriptPath}"\n  else\n    tell current window\n      create tab with default profile command "${escapedScriptPath}"\n    end tell\n  end if\nend tell`;
+      await launchDetached('osascript', ['-e', appleScript]);
     } else if (pref === 'Warp' || pref === 'Alacritty' || pref === 'kitty' || pref === 'Ghostty' || pref === 'WezTerm' || pref === 'Hyper' || pref === 'Tabby') {
-      await execAsync(`open -a ${pref} "${scriptPath}"`);
+      await launchDetached('open', ['-a', pref, scriptPath]);
+    } else if (pref.startsWith('/') || pref.endsWith('.app')) {
+      await launchDetached('open', ['-a', pref, scriptPath]);
     } else {
-      if (pref.startsWith('/') || pref.endsWith('.app')) {
-        await execAsync(`open -a "${pref}" "${scriptPath}"`);
-      } else {
-        await execAsync(`${pref} "${scriptPath}"`);
-      }
+      await launchDetached(pref, [scriptPath]);
     }
   } else if (process.platform === 'win32') {
-    const scriptPath = join(getShellsDir(), `${scriptName}.bat`);
-    const script = `@echo off\r\n:: ${scriptComment}\r\n${command}\r\n`;
+    const scriptPath = join(getShellsDir(), `${safeScriptName}.bat`);
+    const script = `@echo off\r\n:: ${safeComment}\r\n${command}\r\n`;
     writeFileSync(scriptPath, script);
 
     if (pref === 'default' || pref === 'cmd.exe') {
@@ -151,25 +165,25 @@ const launchShellScript = async (
       await launchDetached(pref, [scriptPath], benchPath);
     }
   } else {
-    const scriptPath = join(getShellsDir(), `${scriptName}.sh`);
-    const script = `#!/bin/bash\n# ${scriptComment}\n${command}\n`;
-    writeFileSync(scriptPath, script);
-    chmodSync(scriptPath, '755');
+    const scriptPath = join(getShellsDir(), `${safeScriptName}.sh`);
+    const script = `#!/bin/bash\n# ${safeComment}\n${command}\n`;
+    writeFileSync(scriptPath, script, { mode: 0o700 });
+    chmodSync(scriptPath, 0o700);
 
     if (pref === 'default') {
       try {
-        await execAsync(`x-terminal-emulator -e "${scriptPath}"`);
+        await launchDetached('x-terminal-emulator', ['-e', scriptPath]);
       } catch {
         try {
-          await execAsync(`gnome-terminal -- "${scriptPath}"`);
+          await launchDetached('gnome-terminal', ['--', scriptPath]);
         } catch {
-          await execAsync(`xterm -e "${scriptPath}"`);
+          await launchDetached('xterm', ['-e', scriptPath]);
         }
       }
     } else if (pref === 'gnome-terminal') {
-      await execAsync(`gnome-terminal -- "${scriptPath}"`);
+      await launchDetached('gnome-terminal', ['--', scriptPath]);
     } else {
-      await execAsync(`${pref} -e "${scriptPath}"`);
+      await launchDetached(pref, ['-e', scriptPath]);
     }
   }
 };
@@ -184,7 +198,6 @@ const launchContainerShell = async (
   const composePath = getBinaryPath('docker-compose');
   let command: string;
   if (process.platform === 'win32') {
-    const escapeBatchValue = (value: string): string => value.replace(/%/g, '%%').replace(/"/g, '""');
     const siteArg = siteName ? ` -e "FRAPPE_SITE=${escapeBatchValue(siteName)}"` : '';
     const containerName = `${escapeBatchValue(projectName)}-frappe-1`;
     command = [
@@ -194,8 +207,8 @@ const launchContainerShell = async (
       `wsl.exe -d podman-frappe-local -u user -- /usr/local/bin/enterns /usr/bin/env XDG_RUNTIME_DIR=/run/user/1000 /usr/bin/podman exec -it${siteArg} "${containerName}" /bin/bash`,
     ].join('\r\n');
   } else {
-    const envArg = siteName ? `-e FRAPPE_SITE="${siteName}" ` : '';
-    command = `cd "${benchPath}" && DOCKER_HOST="${env.DOCKER_HOST || ''}" "${composePath}" -p ${projectName} exec ${envArg}frappe /bin/bash`;
+    const envArg = siteName ? `-e ${escapeShSingle(`FRAPPE_SITE=${siteName}`)} ` : '';
+    command = `cd ${escapeShSingle(benchPath)} && DOCKER_HOST=${escapeShSingle(env.DOCKER_HOST || '')} ${escapeShSingle(composePath)} -p ${escapeShSingle(projectName)} exec ${envArg}frappe /bin/bash`;
   }
 
   const scriptName = siteName ? `site-${siteName}-${projectName}` : `bench-${projectName}`;

@@ -5,6 +5,7 @@
     role="alert"
     aria-live="polite"
     aria-atomic="true"
+    :aria-labelledby="titleId"
   >
     <span
       class="lucide-alert-triangle mt-0.5 h-4 w-4 shrink-0"
@@ -70,7 +71,7 @@
 
 <script setup lang="ts">
 import { Button } from 'frappe-ui';
-import { computed } from 'vue';
+import { computed, useId } from 'vue';
 import { RouterLink } from 'vue-router';
 import type { ErrorRemediationNotice } from '@frappe-local/renderer/utils';
 
@@ -83,7 +84,7 @@ defineEmits<{
   (event: 'action', actionId: string): void;
 }>();
 
-const uid = Math.random().toString(36).slice(2, 11);
+const uid = useId();
 const titleId = computed(() => `error-notice-title-${uid}`);
 const reasonId = computed(() => `error-notice-reason-${uid}`);
 </script>

@@ -121,7 +121,7 @@ export const normalizeCatalogProviderItem = (item: BreweryAppItem): AppCatalogIt
     verified: item.meta?.verified || false,
     icon: item.logo_url?.trim() || undefined,
     compatibility: {
-      minimumFrappeVersion: item.min_frappe_version?.trim(),
+      minimumFrappeVersion: item.min_frappe_version?.trim() || undefined,
       supportedBenchVersions,
       frappeCoreByBranch:
         item.frappe_core_by_branch && Object.keys(item.frappe_core_by_branch).length > 0
@@ -167,14 +167,20 @@ export const fetchBreweryCatalog = async (
   let lastError = 'No URL attempted';
 
   for (const fetchUrl of urlsToTry) {
+    let timeoutId: ReturnType<typeof setTimeout> | null = null;
     try {
+      const parsed = new URL(fetchUrl);
+      if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+        lastError = `Unsupported protocol: ${parsed.protocol}`;
+        continue;
+      }
+
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 10000);
-      const res = await fetch(fetchUrl, {
+      timeoutId = setTimeout(() => controller.abort(), 10000);
+      const res = await fetch(parsed.toString(), {
         signal: controller.signal,
         headers: { Accept: 'application/json' },
       });
-      clearTimeout(timeoutId);
 
       if (!res.ok) {
         lastError = `HTTP ${res.status}: ${res.statusText}`;
@@ -188,14 +194,20 @@ export const fetchBreweryCatalog = async (
             ? (json as BreweryResponse).apps
             : null);
 
-      if (!rawApps || !Array.isArray(rawApps) || rawApps.length === 0) {
+      if (!rawApps || rawApps.length === 0) {
         lastError = 'Invalid catalog JSON format or empty apps list';
         continue;
       }
 
-      const validApps = rawApps
-        .filter(isValidBreweryApp)
-        .map(normalizeCatalogProviderItem);
+      const validApps: AppCatalogItem[] = [];
+      for (const candidate of rawApps) {
+        if (!isValidBreweryApp(candidate)) continue;
+        try {
+          validApps.push(normalizeCatalogProviderItem(candidate));
+        } catch {
+          // Skip malformed individual catalog entry instead of aborting the whole sync
+        }
+      }
 
       if (validApps.length === 0) {
         lastError = 'Catalog JSON did not contain any valid app definitions';
@@ -209,6 +221,8 @@ export const fetchBreweryCatalog = async (
       };
     } catch (err) {
       lastError = err instanceof Error ? err.message : String(err);
+    } finally {
+      if (timeoutId) clearTimeout(timeoutId);
     }
   }
 
@@ -246,11 +260,16 @@ export const syncAppCatalogFromBrewery = async (
 
   const normalizedInput = (breweryUrl || '').trim().replace(/\/+$/, '');
   const normalizedDefault = DEFAULT_BREWERY_URL.replace(/\/+$/, '');
-  const isDefaultUrl = !normalizedInput ||
-    normalizedInput === normalizedDefault ||
-    normalizedInput === `${normalizedDefault}/index/apps.json` ||
-    normalizedInput === `${normalizedDefault}/apps.json` ||
-    normalizedInput.includes('frappe-brewery.lubus.in');
+  const isDefaultUrl = (() => {
+    if (!normalizedInput) return true;
+    try {
+      const parsedInput = new URL(normalizedInput);
+      const parsedDefault = new URL(normalizedDefault);
+      return parsedInput.origin === parsedDefault.origin;
+    } catch {
+      return false;
+    }
+  })();
 
   if (!isDefaultUrl) {
     const fallbackResult = await fetchBreweryCatalog(DEFAULT_BREWERY_URL);

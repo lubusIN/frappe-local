@@ -117,7 +117,7 @@ export const registerSitesIpc = (
     if (!existing) {
       return null;
     }
-    if (existing.status === 'queued' && payload.status) {
+    if (existing.status === 'queued') {
       return toSiteListItem(existing);
     }
 
@@ -150,6 +150,9 @@ export const registerSitesIpc = (
     if (requestedApps) {
       if (existing.status !== 'ready' && existing.status !== 'failure') {
         throw new Error('Site must be ready or in failure state before activating apps.');
+      }
+      if (bench.status !== 'running') {
+        throw new Error(`Bench "${bench.name}" is not running. Please start the bench before updating its sites.`);
       }
 
       const appsToInstall = requestedApps.filter((app) => !existing.apps.includes(app));

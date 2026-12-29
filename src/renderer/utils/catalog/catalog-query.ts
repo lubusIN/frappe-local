@@ -66,6 +66,27 @@ const sourceHostFromUrl = (url: string): string => {
   }
 };
 
+const compareVersions = (left: string, right: string): number => {
+  const parseParts = (value: string) =>
+    value.trim().replace(/^v/i, '').split(/[.-]/).map((part) => (/^\d+$/.test(part) ? Number(part) : part.toLowerCase()));
+  const a = parseParts(left);
+  const b = parseParts(right);
+  const len = Math.max(a.length, b.length);
+  for (let i = 0; i < len; i++) {
+    const partA = a[i];
+    const partB = b[i];
+    if (partA === undefined) return -1;
+    if (partB === undefined) return 1;
+    if (typeof partA === 'number' && typeof partB === 'number') {
+      if (partA !== partB) return partA - partB;
+      continue;
+    }
+    const cmp = String(partA).localeCompare(String(partB));
+    if (cmp !== 0) return cmp;
+  }
+  return 0;
+};
+
 export const filterAndSortCatalog = (
   items: readonly CatalogAppItem[],
   filters: CatalogFilters
@@ -103,7 +124,7 @@ export const filterAndSortCatalog = (
   } else if (filters.sort === 'name-desc') {
     sorted.sort((a, b) => b.name.localeCompare(a.name));
   } else {
-    sorted.sort((a, b) => b.version.localeCompare(a.version));
+    sorted.sort((a, b) => compareVersions(b.version, a.version));
   }
 
   return sorted;

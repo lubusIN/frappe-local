@@ -73,7 +73,7 @@ describe('ensureBenchDevcontainer', () => {
     if (process.platform === 'win32') {
       expect(content).toContain('COMPOSE_PROJECT_NAME=frappe-local-bench-12');
     } else {
-      expect(content).toContain('COMPOSE_PROJECT_NAME="${COMPOSE_PROJECT_NAME:-frappe-local-bench-12}"');
+      expect(content).toContain("if [ -z \"$COMPOSE_PROJECT_NAME\" ]; then export COMPOSE_PROJECT_NAME='frappe-local-bench-12'; fi");
     }
     expect(fs.readFileSync(composeProjectFile, 'utf8')).toBe('name: frappe-local-bench-12\n');
     expect(parsed.dockerComposeFile).toEqual([

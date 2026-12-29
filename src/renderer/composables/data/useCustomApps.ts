@@ -41,12 +41,17 @@ export const useCustomApps = () => {
   const load = async (silent = false) => {
     if (!silent) {
       loading.value = true;
+      error.value = null;
     }
-    error.value = null;
     try {
       customApps.value = await ipc.listCustomApps();
+      if (!silent) {
+        error.value = null;
+      }
     } catch (e) {
-      error.value = e instanceof Error ? e.message : String(e);
+      if (!silent || customApps.value.length === 0) {
+        error.value = stripIpcPrefix(e instanceof Error ? e.message : String(e));
+      }
     } finally {
       if (!silent) {
         loading.value = false;
@@ -155,7 +160,7 @@ export const useCustomApps = () => {
 
   const runPendingExtraction = async (pending: PendingCustomApp) => {
     const task = (async () => {
-      const metadata = await window.frappeLocal?.extractCustomApp(pending.type, pending.source);
+      const metadata = await ipc.extractCustomApp(pending.type, pending.source);
       if (!metadata) {
         throw new Error('Failed to extract app metadata');
       }
@@ -173,6 +178,7 @@ export const useCustomApps = () => {
         compatibility: metadata.compatibility,
         icon: metadata.icon,
       });
+      customApps.value = [created, ...customApps.value.filter((item) => item.id !== created.id)];
       await load(true);
       pendingCustomApps.value = pendingCustomApps.value.filter((item) => item.id !== pending.id);
       return created;
@@ -187,7 +193,7 @@ export const useCustomApps = () => {
     try {
       await task;
     } catch (err) {
-      const message = err instanceof Error ? stripIpcPrefix(err.message) : 'Failed to extract app metadata';
+      const message = stripIpcPrefix(err instanceof Error ? err.message : String(err)) || 'Failed to extract app metadata';
       pendingCustomApps.value = pendingCustomApps.value.map((item) =>
         item.id === pending.id
           ? { ...item, status: 'failed', error: message }
@@ -197,6 +203,13 @@ export const useCustomApps = () => {
   };
 
   const enqueue = (type: 'github' | 'local', source: string): PendingCustomApp => {
+    const normalizedSource = source.trim().replace(/[\\/]+$/, '').toLowerCase();
+    const existingPending = pendingCustomApps.value.find(
+      (item) => item.status === 'extracting' && item.type === type && item.source.trim().replace(/[\\/]+$/, '').toLowerCase() === normalizedSource
+    );
+    if (existingPending) {
+      return existingPending;
+    }
     const name = deriveAppNameFromSource(type, source);
     const pending: PendingCustomApp = {
       id: `pending-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,

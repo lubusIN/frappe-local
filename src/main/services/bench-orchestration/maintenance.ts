@@ -2,7 +2,7 @@ import { execPromise, getBinaryPath } from '@frappe-local/main/utils';
 import { errorMessage } from '@frappe-local/shared/core';
 import path from 'node:path';
 import fs from 'node:fs';
-import { ensureRuntimeRunning, getRuntimeEnv } from '../runtime-service';
+import { ensureRuntimeRunning, getLastRuntimeError, getRuntimeEnv } from '../runtime-service';
 import { getTaskRunner } from '../task-runner';
 import type { Bench, Site } from '@frappe-local/shared/domain';
 import { DATABASE_CREDENTIALS, IDLE_TIMEOUT_MS, MAX_WALL_CLOCK_MS, TASK_CANCELLABLE_AFTER_MS, QUICK_IDLE_TIMEOUT_MS, QUICK_MAX_TIMEOUT_MS } from '@frappe-local/main/constants';
@@ -22,7 +22,10 @@ export const orchestrateBenchBuild = (bench: Bench): void => {
     run: async (context) => {
       try {
         context.startStep('runtime', 'Check runtime');
-        await ensureRuntimeRunning((msg) => context.log('info', msg, 'runtime'));
+        const runtimeReady = await ensureRuntimeRunning((msg) => context.log('info', msg, 'runtime'));
+        if (!runtimeReady) {
+          throw new Error(getLastRuntimeError() || 'Container runtime is not available.');
+        }
         context.completeStep('runtime', 'Container runtime is ready');
 
         context.startStep('build', 'Build bench');
@@ -74,6 +77,7 @@ export const orchestrateBenchCleaning = (
         const runtimeEnv = await getRuntimeEnv();
         const projectName = getComposeProjectName(bench.id);
 
+        const ignoredSiteDirs = new Set(['assets', 'archived_sites', 'languages']);
         // 2. Get sites from Disk
         let diskSites: string[] = [];
         const sitesPath = path.join(bench.path, 'sites');
@@ -87,14 +91,14 @@ export const orchestrateBenchCleaning = (
             { idleTimeout: QUICK_IDLE_TIMEOUT_MS, maxTimeout: QUICK_MAX_TIMEOUT_MS }
           );
           if (listResult.code === 0) {
-            diskSites = listResult.stdout.split(/\r?\n/).map((name) => name.trim()).filter((name) => name && !['assets', 'languages'].includes(name));
+            diskSites = listResult.stdout.split(/\r?\n/).map((name) => name.trim()).filter((name) => name && !ignoredSiteDirs.has(name));
           } else {
             context.log('warning', `Could not scan container workspace sites: ${listResult.stderr || listResult.stdout}`);
           }
         } else if (fs.existsSync(sitesPath)) {
           const entries = fs.readdirSync(sitesPath, { withFileTypes: true });
           diskSites = entries
-            .filter((e) => e.isDirectory() && !['assets', 'languages'].includes(e.name))
+            .filter((e) => e.isDirectory() && !ignoredSiteDirs.has(e.name))
             .map((e) => e.name);
         } else {
           context.log('info', 'Sites directory not found on disk, skipping disk scan');
@@ -125,7 +129,8 @@ export const orchestrateBenchCleaning = (
         allSites = await sitesRepo.findAll();
 
         for (const siteName of sitesToClean) {
-          context.startStep('drop', `Drop ${siteName}`);
+          const dropStepId = `drop-${siteName}`;
+          context.startStep(dropStepId, `Drop ${siteName}`);
 
           const args = composeBenchArgs(projectName, [
             'drop-site',
@@ -136,25 +141,34 @@ export const orchestrateBenchCleaning = (
             siteName
           ]);
 
+          let dropConfirmedOrMissing = false;
           try {
-            // Only try to run bench command if the bench is running and site directory exists on disk
-            // (or if we want to try anyway and ignore failure)
-            const { code, stderr } = await execPromise(runtimeCmd, args, bench.path, (out) => context.log('info', out, 'drop'), runtimeEnv, { idleTimeout: IDLE_TIMEOUT_MS, maxTimeout: MAX_WALL_CLOCK_MS });
-            if (code !== 0) {
-              context.log('warning', `Bench command failed for ${siteName} (it might not exist on disk): ${stderr}`);
+            const { code, stderr, stdout } = await execPromise(runtimeCmd, args, bench.path, (out) => context.log('info', out, dropStepId), runtimeEnv, { idleTimeout: IDLE_TIMEOUT_MS, maxTimeout: MAX_WALL_CLOCK_MS });
+            if (code === 0) {
+              dropConfirmedOrMissing = true;
+            } else {
+              const combined = `${stderr || ''}\n${stdout || ''}`.toLowerCase();
+              if (combined.includes('does not exist') || combined.includes('no such file') || combined.includes('not found')) {
+                dropConfirmedOrMissing = true;
+              }
+              context.log('warning', `Bench drop-site exited ${code} for ${siteName}: ${(stderr || stdout).trim()}`, dropStepId);
             }
           } catch (err) {
-            context.log('error', `Error dropping site ${siteName}: ${errorMessage(err)}`);
+            context.log('error', `Error dropping site ${siteName}: ${errorMessage(err)}`, dropStepId);
           }
 
-          // Cleanup from DB
-          const registeredSite = allSites.find(s => s.name === siteName && s.benchId === bench.id);
-          if (registeredSite) {
-            await sitesRepo.delete(registeredSite.id);
-            context.log('info', `Deleted site record: ${siteName}`);
+          // Cleanup from DB only when drop succeeded or the site is confirmed absent.
+          if (dropConfirmedOrMissing) {
+            const registeredSite = allSites.find(s => s.name === siteName && s.benchId === bench.id);
+            if (registeredSite) {
+              await sitesRepo.delete(registeredSite.id);
+              context.log('info', `Deleted site record: ${siteName}`, dropStepId);
+            }
+          } else {
+            context.log('warning', `Keeping DB record for ${siteName} because drop-site did not confirm removal.`, dropStepId);
           }
 
-          context.completeStep('drop', `Finished cleaning ${siteName}`);
+          context.completeStep(dropStepId, `Finished cleaning ${siteName}`);
         }
 
         context.log('info', 'Bench cleaning completed successfully');
@@ -165,9 +179,3 @@ export const orchestrateBenchCleaning = (
     }
   });
 };
-
-/**
- * Fully removes a bench from the system.
- * Drops all attached sites, removes containers and volumes, deletes the
- * bench directory from the filesystem, and removes the database records.
- */

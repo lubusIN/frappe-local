@@ -1,9 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { execPromise, getBinaryPath } from '@frappe-local/main/utils';
-import { checkAppFrappeCompatibility, errorMessage } from '@frappe-local/shared/core';
+import { checkAppFrappeCompatibility } from '@frappe-local/shared/core';
 import type { AppCatalogItem, Bench, CustomAppItem, Site } from '@frappe-local/shared/domain';
-import { MAX_WALL_CLOCK_MS, QUICK_IDLE_TIMEOUT_MS, QUICK_MAX_TIMEOUT_MS, TASK_CANCELLABLE_AFTER_MS } from '@frappe-local/main/constants';
+import { IDLE_TIMEOUT_MS, MAX_WALL_CLOCK_MS, TASK_CANCELLABLE_AFTER_MS } from '@frappe-local/main/constants';
 import { composeBenchArgs, composeExecArgs, getComposeProjectName } from '@frappe-local/main/utils/podman';
 import { getTaskRunner, type TaskExecutionContext } from '../task-runner';
 import { ensureRuntimeRunning, getLastRuntimeError, getRuntimeEnv } from '../runtime-service';
@@ -179,10 +179,10 @@ export const orchestrateBenchUpdate = (
           bench.path,
           (out) => context.log('info', out, 'migrate-sites'),
           runtimeEnv,
-          { idleTimeout: QUICK_IDLE_TIMEOUT_MS, maxTimeout: QUICK_MAX_TIMEOUT_MS },
+          { idleTimeout: IDLE_TIMEOUT_MS, maxTimeout: MAX_WALL_CLOCK_MS },
         );
         if (migrateRes.code !== 0) {
-          throw new Error(`Migration failed for site "${site.name}": ${errorMessage(migrateRes.stderr || migrateRes.stdout)}`);
+          throw new Error(`Migration failed for site "${site.name}": ${(migrateRes.stderr || migrateRes.stdout || `exit code ${migrateRes.code}`).trim()}`);
         }
       }
       context.completeStep('migrate-sites', `Migrated ${readySites.length} site(s).`);

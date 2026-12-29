@@ -89,7 +89,9 @@ jobs:
 
       - name: Inject Override Version
         if: inputs.override_version != ''
-        run: npm version ${{ inputs.override_version }} --no-git-tag-version
+        env:
+          OVERRIDE_VERSION: ${{ inputs.override_version }}
+        run: npm version "$OVERRIDE_VERSION" --no-git-tag-version
 
       - name: Build and Package App
         env:
@@ -109,6 +111,7 @@ jobs:
             frappe-local/release-artifacts/*.AppImage
             frappe-local/release-artifacts/*.blockmap
             frappe-local/release-artifacts/latest*.yml
+            frappe-local/release-artifacts/dev*.yml
           if-no-files-found: error
           retention-days: 1
 

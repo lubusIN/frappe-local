@@ -34,8 +34,7 @@ const normalizeSource = (type: 'github' | 'local', source: string): string => {
     return trimmed
       .toLowerCase()
       .replace(/\.git$/, '')
-      .replace(/^https:\/\/github\.com\//, '')
-      .replace(/^git@github\.com:/, '');
+      .replace(/^(?:https?:\/\/(?:www\.)?github\.com\/|ssh:\/\/git@github\.com\/|git@github\.com:)/, '');
   }
   return trimmed;
 };

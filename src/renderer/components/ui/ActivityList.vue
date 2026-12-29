@@ -178,6 +178,7 @@ import TaskTimer from '@frappe-local/renderer/components/ui/TaskTimer.vue';
 import { useAppCatalog } from '@frappe-local/renderer/composables/data';
 import { useIpc } from '@frappe-local/renderer/composables/system';
 import {
+  canCancelProgressTask,
   countProgressTaskStatuses,
   filterProgressTasks,
   isProgressTaskActive,
@@ -245,7 +246,7 @@ const resetFilters = () => {
   statusFilterModel.value = 'all';
   resourceFilterModel.value = 'all';
   searchQueryModel.value = '';
-  recentOnly.value = false;
+  recentOnly.value = props.defaultRecentOnly;
 };
 
 const getStatusCount = (value: string | number): number => {
@@ -316,13 +317,8 @@ onUnmounted(stopDelayTimer);
 
 const isTaskActive = (task: ProgressTaskSummary): boolean => isProgressTaskActive(task);
 
-const canCancelTask = (task: ProgressTaskSummary): boolean => {
-  if (task.status !== 'running' && task.status !== 'queued') return false;
-  if (task.cancellable !== false) return true;
-  if (task.status !== 'running' || task.cancellableAfterMs == null) return false;
-  const elapsed = task.startedAt ? nowMs.value - Date.parse(task.startedAt) : 0;
-  return elapsed >= task.cancellableAfterMs;
-};
+const canCancelTask = (task: ProgressTaskSummary): boolean =>
+  canCancelProgressTask(task, nowMs.value);
 
 const hasCancellableTasks = computed(() => activityRows.value.some((row) => canCancelTask(row)));
 

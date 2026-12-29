@@ -150,7 +150,13 @@ export const ensureCaddyRootTrusted = async (): Promise<boolean> => {
   }
 
   if (process.platform === 'darwin') {
-    const rootFingerprint = certificateFingerprint(fs.readFileSync(CADDY_ROOT_CERT_PATH));
+    let rootFingerprint: string;
+    try {
+      rootFingerprint = certificateFingerprint(fs.readFileSync(CADDY_ROOT_CERT_PATH));
+    } catch (err) {
+      logger.warn(`Unable to read or parse Caddy root certificate at ${CADDY_ROOT_CERT_PATH}: ${err}`);
+      return false;
+    }
     if (await isMacRootTrusted(rootFingerprint)) {
       return true;
     }
@@ -440,12 +446,23 @@ export const pruneStaleCaddySiteCertificates = (
   }
 };
 
+const SAFE_CADDY_HOST_PATTERN = /^(?=.{1,253}$)(?:localhost|(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)$/i;
+
 export const buildCaddyfile = (
   routes: FrontDoorRoute[] = [],
   options: { includeHttp?: boolean } = {}
 ): string => {
   const includeHttp = options.includeHttp ?? true;
-  const orderedRoutes = routes.length > 0 ? [{ siteHost: 'localhost', benchPort: routes[0]!.benchPort }, ...routes] : [];
+  const validRoutes = routes.filter((route) => {
+    const hostValid = SAFE_CADDY_HOST_PATTERN.test(route.siteHost);
+    const portValid = Number.isInteger(route.benchPort) && route.benchPort >= 1024 && route.benchPort <= 64535;
+    if (!hostValid || !portValid) {
+      logger.warn(`Skipping unsafe Caddy route "${route.siteHost}:${route.benchPort}".`);
+      return false;
+    }
+    return true;
+  });
+  const orderedRoutes = validRoutes.length > 0 ? [{ siteHost: 'localhost', benchPort: validRoutes[0]!.benchPort }, ...validRoutes] : [];
   const uniqueRoutes = new Map<string, FrontDoorRoute>();
 
   for (const route of orderedRoutes) {

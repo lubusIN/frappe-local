@@ -187,16 +187,18 @@
               URL
             </dt>
             <dd class="flex min-w-0 items-center gap-1.5">
-              <Tooltip :text="isBenchRunning ? 'Open site in browser' : 'Start the bench first'">
-                <button
-                  type="button"
-                  class="truncate font-mono transition-colors"
-                  :class="canOpenExternal ? 'text-ink-gray-9 hover:underline decoration-outline-gray-4 underline-offset-2 cursor-pointer' : 'text-ink-gray-6 cursor-default'"
-                  :disabled="!canOpenExternal"
-                  @click="$emit('openExternal')"
-                >
-                  {{ siteUrl }}
-                </button>
+              <Tooltip :text="openExternalDisabledReason || 'Open site in browser'">
+                <span class="inline-flex min-w-0">
+                  <button
+                    type="button"
+                    class="truncate font-mono transition-colors"
+                    :class="canOpenExternal ? 'text-ink-gray-9 hover:underline decoration-outline-gray-4 underline-offset-2 cursor-pointer' : 'text-ink-gray-6 cursor-default'"
+                    :disabled="!canOpenExternal"
+                    @click="$emit('openExternal')"
+                  >
+                    {{ siteUrl }}
+                  </button>
+                </span>
               </Tooltip>
               <Tooltip text="Copy URL">
                 <Button
@@ -314,7 +316,8 @@ const siteUrl = computed(() => {
 
 const latestTask = computed(() => {
   if (props.tasks.length === 0) return null;
-  return [...props.tasks].sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime())[0] ?? null;
+  const sorted = [...props.tasks].sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp));
+  return sorted.find((t) => t.status === 'failure') ?? sorted[0] ?? null;
 });
 
 const copyText = async (value: string, successMsg: string) => {
@@ -337,12 +340,14 @@ const actionDisabledReason = computed(() => {
 
 const resetDisabledReason = computed(() => {
   if (!props.isBenchRunning) return 'Start the bench first';
+  if (props.deleting) return 'Site is being deleted';
   if (props.isBusy || props.updating) return 'Wait for current operation to finish';
   return '';
 });
 
 const openExternalDisabledReason = computed(() => {
   if (!props.isBenchRunning) return 'Start the bench first';
+  if (props.deleting) return 'Site is being deleted';
   if (props.isBusy || props.updating) return 'Wait for current operation to finish';
   if (!isSiteReady.value) return 'Wait for site to be ready';
   return '';
@@ -352,7 +357,8 @@ const canOpenExternal = computed(() => !openExternalDisabledReason.value);
 
 const openShellDisabledReason = computed(() => {
   if (!props.isBenchRunning) return 'Start the bench first';
-  if (props.isBusy) return 'Wait for current operation to finish';
+  if (props.deleting) return 'Site is being deleted';
+  if (props.isBusy || props.updating) return 'Wait for current operation to finish';
   if (!isSiteReady.value) return 'Wait for site to be ready';
   return '';
 });

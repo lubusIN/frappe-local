@@ -110,7 +110,7 @@ export const registerSystemIpc = (
   });
 
   ipcMainLike.handle(ipcChannels.taskRunnerReadLog, async (_event: unknown, taskId: unknown): Promise<string> => {
-    if (typeof taskId !== 'string' || !/^[a-zA-Z0-9_.-]+$/.test(taskId)) {
+    if (typeof taskId !== 'string' || !/^[a-zA-Z0-9_-][a-zA-Z0-9_.-]*$/.test(taskId) || taskId.includes('..')) {
       throw new Error('Invalid task id.');
     }
 
@@ -118,9 +118,29 @@ export const registerSystemIpc = (
       return '';
     }
 
-    const logPath = path.join(runtimePaths.logsPath, 'tasks', `${taskId}.log`);
+    const tasksDir = path.resolve(runtimePaths.logsPath, 'tasks');
+    const logPath = path.resolve(tasksDir, `${taskId}.log`);
+    if (!logPath.startsWith(`${tasksDir}${path.sep}`)) {
+      throw new Error('Invalid task id.');
+    }
+    const MAX_LOG_READ_BYTES = 5 * 1024 * 1024;
     try {
-      return await fs.promises.readFile(logPath, 'utf8');
+      const stat = await fs.promises.lstat(logPath);
+      if (stat.isSymbolicLink() || !stat.isFile()) {
+        return '';
+      }
+      if (stat.size <= MAX_LOG_READ_BYTES) {
+        return await fs.promises.readFile(logPath, 'utf8');
+      }
+      const handle = await fs.promises.open(logPath, 'r');
+      try {
+        const buffer = Buffer.alloc(MAX_LOG_READ_BYTES);
+        const startOffset = Math.max(0, stat.size - MAX_LOG_READ_BYTES);
+        const { bytesRead } = await handle.read(buffer, 0, MAX_LOG_READ_BYTES, startOffset);
+        return `... [Log truncated to last 5 MB] ...\n${buffer.subarray(0, bytesRead).toString('utf8')}`;
+      } finally {
+        await handle.close();
+      }
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
         return '';
@@ -130,19 +150,29 @@ export const registerSystemIpc = (
   });
 
   ipcMainLike.handle(ipcChannels.utilsCheckGithubRepoVisibility, async (_event: unknown, url: unknown): Promise<boolean> => {
-    if (typeof url !== 'string' || !url) return false;
+    if (typeof url !== 'string' || !url.trim()) return false;
     try {
-      // Basic extraction of owner/repo from various formats:
-      let checkUrl = url;
-      if (url.startsWith('https://github.com/')) {
-        checkUrl = url.replace(/\.git$/, '');
-      } else if (url.startsWith('git@github.com:')) {
-        checkUrl = `https://github.com/${url.substring(15).replace(/\.git$/, '')}`;
+      const trimmed = url.trim();
+      let checkUrl: string;
+      if (trimmed.startsWith('git@github.com:')) {
+        checkUrl = `https://github.com/${trimmed.slice('git@github.com:'.length).replace(/\.git$/i, '')}`;
       } else {
-        return false;
+        const parsed = new URL(trimmed);
+        if ((parsed.protocol !== 'https:' && parsed.protocol !== 'http:') || parsed.hostname.toLowerCase() !== 'github.com') {
+          return false;
+        }
+        checkUrl = `https://github.com${parsed.pathname.replace(/\.git$/i, '')}`;
       }
-      
-      const response = await fetch(checkUrl, { method: 'HEAD' });
+
+      const parsedCheck = new URL(checkUrl);
+      const segments = parsedCheck.pathname.split('/').filter(Boolean);
+      if (segments.length !== 2) return false;
+
+      const response = await fetch(parsedCheck.toString(), {
+        method: 'HEAD',
+        redirect: 'manual',
+        signal: AbortSignal.timeout(8000),
+      });
       // GitHub returns 200 for public repos, 404/401 for private or non-existent
       return response.status === 200;
     } catch {
