@@ -1,6 +1,7 @@
 import { powerSaveBlocker } from 'electron';
 import { randomUUID } from 'node:crypto';
-import { AsyncLocalStorage } from 'node:async_hooks';
+import { getActiveTaskSignal, taskSignalStorage } from '@frappe-local/main/utils/abort-context';
+export { getActiveTaskSignal };
 import fs from 'node:fs';
 import path from 'node:path';
 import type { TaskLogLevel, TaskProgressEvent, TaskResourceContext, TaskSnapshot } from '@frappe-local/shared/domain';
@@ -44,11 +45,8 @@ export type TaskDefinition = {
 type TaskRunnerListener = (event: TaskProgressEvent) => void;
 
 const cancellationErrorCode = 'cancelled';
-const taskSignalStorage = new AsyncLocalStorage<AbortSignal>();
 const LOG_EVENT_EMIT_INTERVAL_MS = 250;
 const LOG_EVENT_EMIT_MAX_BURST = 40;
-
-export const getActiveTaskSignal = (): AbortSignal | undefined => taskSignalStorage.getStore();
 
 const now = (): string => new Date().toISOString();
 

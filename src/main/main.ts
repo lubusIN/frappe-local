@@ -11,6 +11,7 @@ import {
   isRuntimeRunning,
   stopRuntime,
 } from '@frappe-local/main/services/runtime-service';
+import { isUpdateInstallInProgress } from '@frappe-local/main/updater';
 
 let isQuitting = false;
 let shouldFocusMainWindow = false;
@@ -367,7 +368,7 @@ if (hasSingleInstanceLock) {
   let shouldStopBenchesOnQuit = true;
 
   app.on('before-quit', (event) => {
-    if (forceQuit) {
+    if (forceQuit || isUpdateInstallInProgress()) {
       isQuitting = true;
       return;
     }

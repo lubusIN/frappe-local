@@ -307,7 +307,7 @@ const checkPodmanHealth = async (): Promise<DiagnosticsCheckResult[]> => {
     // Check 4: Orchestrator Engine Connection
     try {
       const runtimeEnv = await getRuntimeEnv();
-      const { code, stderr } = await execPromise(getBinaryPath('docker-compose'), ['version'], undefined, undefined, runtimeEnv, { idleTimeout: 10000 });
+      const { code, stderr, stdout } = await execPromise(getBinaryPath('docker-compose'), ['ls'], undefined, undefined, runtimeEnv, { idleTimeout: 10000 });
       if (code === 0) {
         checks.push({
           type: 'runtime-health',
@@ -321,7 +321,7 @@ const checkPodmanHealth = async (): Promise<DiagnosticsCheckResult[]> => {
           type: 'runtime-health',
           status: failureStatus,
           title: 'Orchestrator Connection',
-          description: `Orchestrator failed to connect to engine: ${stderr}`,
+          description: `Orchestrator failed to connect to engine: ${(stderr || stdout).trim()}`,
           remediation: 'Verify Podman socket availability and DOCKER_HOST configuration.',
           timestamp: new Date().toISOString(),
         });

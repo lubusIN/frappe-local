@@ -20,6 +20,51 @@ import {
 import type { SiteCommandEnv } from './utils';
 export type { SiteCommandEnv };
 
+const isSafeSiteName = (name: string): boolean => {
+  const trimmed = name.trim();
+  return (
+    Boolean(trimmed) &&
+    trimmed !== '.' &&
+    trimmed !== '..' &&
+    !trimmed.startsWith('-') &&
+    !trimmed.includes('/') &&
+    !trimmed.includes('\\') &&
+    !trimmed.includes('\0')
+  );
+};
+
+const removeSiteDirectorySafely = async (
+  benchPath: string,
+  siteName: string,
+  projectName: string,
+  runtimeCmd: string,
+  runtimeEnv: NodeJS.ProcessEnv,
+  timeout: { idleTimeout?: number; maxTimeout?: number; signal?: null }
+): Promise<void> => {
+  if (!isSafeSiteName(siteName)) {
+    throw new Error(`Refusing to remove invalid site directory name: "${siteName}"`);
+  }
+  if (process.platform === 'win32') {
+    await execPromise(
+      runtimeCmd,
+      composeExecArgs(projectName, 'frappe', ['rm', '-rf', '--', `/workspace/sites/${siteName}`]),
+      benchPath,
+      undefined,
+      runtimeEnv,
+      timeout
+    );
+  } else {
+    const sitesDir = path.resolve(benchPath, 'sites');
+    const siteFolderPath = path.resolve(sitesDir, siteName);
+    if (!siteFolderPath.startsWith(`${sitesDir}${path.sep}`)) {
+      throw new Error(`Refusing to remove site path outside sites directory: "${siteName}"`);
+    }
+    if (fs.existsSync(siteFolderPath)) {
+      await fs.promises.rm(siteFolderPath, { recursive: true, force: true });
+    }
+  }
+};
+
 export type SiteCreationDependencies = {
   readonly benches: {
     findById: (id: string) => Promise<Bench | null>;
@@ -105,21 +150,14 @@ export const orchestrateSiteCreation = async (
     }
 
     try {
-      if (process.platform === 'win32') {
-        await execPromise(
-          runtimeCmd,
-          composeExecArgs(projectName, 'frappe', ['rm', '-rf', `/workspace/sites/${input.name}`]),
-          bench.path,
-          undefined,
-          runtimeEnv,
-          { idleTimeout: QUICK_IDLE_TIMEOUT_MS, maxTimeout: QUICK_MAX_TIMEOUT_MS, signal: null }
-        );
-      } else {
-        const siteFolderPath = path.join(bench.path, 'sites', input.name);
-        if (fs.existsSync(siteFolderPath)) {
-          await fs.promises.rm(siteFolderPath, { recursive: true, force: true });
-        }
-      }
+      await removeSiteDirectorySafely(
+        bench.path,
+        input.name,
+        projectName,
+        runtimeCmd,
+        runtimeEnv,
+        { idleTimeout: QUICK_IDLE_TIMEOUT_MS, maxTimeout: QUICK_MAX_TIMEOUT_MS, signal: null }
+      );
     } catch (cleanupError) {
       context.log('warning', `Filesystem cleanup skipped: ${errorMessage(cleanupError)}`, 'cleanup');
     }
@@ -311,21 +349,14 @@ export const orchestrateSiteDeletion = async (
 
         context.startStep('rm-dir', 'Remove directory');
         try {
-          if (process.platform === 'win32') {
-            await execPromise(
-              runtimeCmd,
-              composeExecArgs(projectName, 'frappe', ['rm', '-rf', `/workspace/sites/${site.name}`]),
-              bench.path,
-              undefined,
-              runtimeEnv,
-              { idleTimeout: QUICK_IDLE_TIMEOUT_MS, maxTimeout: QUICK_MAX_TIMEOUT_MS }
-            );
-          } else {
-            const siteFolderPath = path.join(bench.path, 'sites', site.name);
-            if (fs.existsSync(siteFolderPath)) {
-              await fs.promises.rm(siteFolderPath, { recursive: true, force: true });
-            }
-          }
+          await removeSiteDirectorySafely(
+            bench.path,
+            site.name,
+            projectName,
+            runtimeCmd,
+            runtimeEnv,
+            { idleTimeout: QUICK_IDLE_TIMEOUT_MS, maxTimeout: QUICK_MAX_TIMEOUT_MS }
+          );
           await ensureBenchSocketioPort(bench.path, bench.httpPort ?? DEFAULT_HTTP_PORT, context, 'rm-dir', { projectName, runtimeCmd, runtimeEnv });
           if (bench.status === 'running') {
             const siteEnv: SiteCommandEnv = { projectName, benchPath: bench.path, runtimeCmd, runtimeEnv };
@@ -377,31 +408,15 @@ export const orchestrateSiteCleanCache = async (
     resource: { type: 'site', id: site.id },
     cancellable: false,
     cancellableAfterMs: TASK_CANCELLABLE_AFTER_MS,
-    onCancel: async (context) => {
-      context.log('info', 'Cancelling site cache cleaning...', 'clear-cache');
-    },
     run: async (context) => {
       try {
-        const projectName = getComposeProjectName(bench.id);
-        const command = getBinaryPath('docker-compose');
-        const runtimeEnv = await getRuntimeEnv();
-
-        context.startStep('clear-cache', 'Clear cache');
-        let args = composeBenchSiteArgs(projectName, site.name, ['clear-cache']);
-        let result = await execPromise(command, args, bench.path, (out) => context.log('info', out, 'clear-cache'), runtimeEnv, { idleTimeout: IDLE_TIMEOUT_MS, maxTimeout: MAX_WALL_CLOCK_MS });
-        
-        if (result.code !== 0) {
-           throw new Error(`clear-cache failed: ${result.stderr}`);
-        }
-
-        context.startStep('clear-website-cache', 'Clear website cache');
-        args = composeBenchSiteArgs(projectName, site.name, ['clear-website-cache']);
-        result = await execPromise(command, args, bench.path, (out) => context.log('info', out, 'clear-website-cache'), runtimeEnv, { idleTimeout: IDLE_TIMEOUT_MS, maxTimeout: MAX_WALL_CLOCK_MS });
-        
-        if (result.code !== 0) {
-           throw new Error(`clear-website-cache failed: ${result.stderr}`);
-        }
-
+        const siteEnv: SiteCommandEnv = {
+          projectName: getComposeProjectName(bench.id),
+          benchPath: bench.path,
+          runtimeCmd: getBinaryPath('docker-compose'),
+          runtimeEnv: await getRuntimeEnv(),
+        };
+        await clearSiteCaches(context, site.name, siteEnv);
       } catch (error) {
         context.log('error', errorMessage(error));
         throw error;
@@ -431,22 +446,15 @@ export const orchestrateSiteMigrate = async (
     resource: { type: 'site', id: site.id },
     cancellable: false,
     cancellableAfterMs: MIGRATE_TASK_CANCELLABLE_AFTER_MS,
-    onCancel: async (context) => {
-      context.log('info', 'Cancelling site migration...', 'migrate');
-    },
     run: async (context) => {
       try {
-        const projectName = getComposeProjectName(bench.id);
-        const command = getBinaryPath('docker-compose');
-        const runtimeEnv = await getRuntimeEnv();
-
-        context.startStep('migrate', 'Migrate site');
-        const args = composeBenchSiteArgs(projectName, site.name, ['migrate']);
-        const result = await execPromise(command, args, bench.path, (out) => context.log('info', out, 'migrate'), runtimeEnv, { idleTimeout: IDLE_TIMEOUT_MS, maxTimeout: MAX_WALL_CLOCK_MS });
-        
-        if (result.code !== 0) {
-           throw new Error(`migrate failed: ${result.stderr}`);
-        }
+        const siteEnv: SiteCommandEnv = {
+          projectName: getComposeProjectName(bench.id),
+          benchPath: bench.path,
+          runtimeCmd: getBinaryPath('docker-compose'),
+          runtimeEnv: await getRuntimeEnv(),
+        };
+        await migrateSite(context, site.name, siteEnv);
       } catch (error) {
         context.log('error', errorMessage(error));
         throw error;

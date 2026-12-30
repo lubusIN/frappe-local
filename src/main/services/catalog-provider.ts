@@ -2,7 +2,7 @@ import { toBenchVersion } from '@frappe-local/shared/core';
 import { AppSchema, DEFAULT_BREWERY_URL, type AppCatalogItem } from '@frappe-local/shared/domain';
 import fs from 'node:fs';
 import { getBinaryPath } from '@frappe-local/main/utils';
-import { fetchRemoteIconAsDataUrl } from '../../../scripts/utils/icon-fetcher.js';
+import { fetchRemoteIconAsDataUrl } from '@frappe-local/main/utils/icon-fetcher';
 
 export const APP_CATALOG_SEED_VERSION = 16;
 

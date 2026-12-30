@@ -5,7 +5,7 @@ import { registerSettingsIpc } from './ipc/settings';
 import { registerSystemIpc } from './ipc/system';
 
 import type { BenchCreateInput, BenchUpdateInput, CatalogAppItem, SiteCreateInput, SiteUpdateInput } from '@frappe-local/shared/core';
-import type { TaskProgressEvent } from '@frappe-local/shared/domain';
+import type { TaskProgressEvent, TaskSnapshot } from '@frappe-local/shared/domain';
 import { type TaskExecutionContext } from '@frappe-local/main/services';
 
 import type { AppRuntimePaths } from '@frappe-local/main/config';
@@ -23,6 +23,7 @@ export type TaskRunnerLike = {
   configureLogDirectory?: (logDirectory: string | null) => void;
   enqueue: (definition: { name: string; resource: { type: 'bench' | 'site' | 'runtime' | 'system'; id: string }; run: (context: TaskExecutionContext) => Promise<void> }) => string;
   cancelTask?: (taskId: string) => boolean;
+  listTasks?: () => readonly TaskSnapshot[];
 };
 
 export type IpcRepositories = {

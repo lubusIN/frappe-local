@@ -3,8 +3,11 @@ import path from 'node:path';
 import type { Bench } from '@frappe-local/shared/domain';
 
 export const DEFAULT_HTTP_PORT = 8080;
+export const MIN_BENCH_HTTP_PORT = 1024;
+export const MAX_BENCH_HTTP_PORT = 64535; // Leaves room for socket.io port (httpPort + 1000 <= 65535)
 
-const isValidPort = (value: number): boolean => Number.isInteger(value) && value >= 1024 && value <= 65535;
+const isValidPort = (value: number): boolean =>
+  Number.isInteger(value) && value >= MIN_BENCH_HTTP_PORT && value <= MAX_BENCH_HTTP_PORT;
 
 const parseEnvHttpPublishPort = (envContent: string): number | null => {
   const lines = envContent.split(/\r?\n/);

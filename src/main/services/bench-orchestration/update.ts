@@ -8,7 +8,7 @@ import { composeBenchArgs, composeExecArgs, getComposeProjectName } from '@frapp
 import { getTaskRunner, type TaskExecutionContext } from '../task-runner';
 import { ensureRuntimeRunning, getLastRuntimeError, getRuntimeEnv } from '../runtime-service';
 import { readBenchInstalledAppsMeta } from '../installed-app-reader';
-import { resolveRequiredAppsOrder } from './apps';
+import { findExistingAppFolder, resolveRequiredAppsOrder } from './apps';
 import { restartBenchProcesses } from './utils';
 
 const getAppSlug = (appId: string, customAppsList: readonly CustomAppItem[]): string => {
@@ -103,14 +103,30 @@ export const orchestrateBenchUpdate = (
       // 3. Update each app sequentially with git pull --ff-only
       context.startStep('update-apps', `Update ${updateSlugs.length} app${updateSlugs.length === 1 ? '' : 's'}`);
       for (const [index, appSlug] of updateSlugs.entries()) {
-        const appDir = path.join(bench.path, 'apps', appSlug);
-        if (!fs.existsSync(appDir)) {
-          context.log('warning', `[${index + 1}/${updateSlugs.length}] Skipping ${appSlug}: directory apps/${appSlug} not found.`, 'update-apps');
+        const resolvedFolder = process.platform === 'win32'
+          ? appSlug
+          : findExistingAppFolder(bench.path, appSlug) ?? appSlug;
+        const appDir = path.join(bench.path, 'apps', resolvedFolder);
+        if (process.platform === 'win32') {
+          const checkRes = await execPromise(
+            runtimeCmd,
+            composeExecArgs(projectName, 'frappe', ['test', '-d', `apps/${resolvedFolder}`]),
+            bench.path,
+            undefined,
+            runtimeEnv,
+            { idleTimeout: 15_000, maxTimeout: 30_000 },
+          );
+          if (checkRes.code !== 0) {
+            context.log('warning', `[${index + 1}/${updateSlugs.length}] Skipping ${appSlug}: directory apps/${resolvedFolder} not found in container.`, 'update-apps');
+            continue;
+          }
+        } else if (!fs.existsSync(appDir)) {
+          context.log('warning', `[${index + 1}/${updateSlugs.length}] Skipping ${appSlug}: directory apps/${resolvedFolder} not found.`, 'update-apps');
           continue;
         }
 
-        context.log('info', `[${index + 1}/${updateSlugs.length}] Pulling latest changes for ${appSlug}...`, 'update-apps');
-        const pullArgs = composeExecArgs(projectName, 'frappe', ['git', '-C', `apps/${appSlug}`, 'pull', '--ff-only']);
+        context.log('info', `[${index + 1}/${updateSlugs.length}] Pulling latest changes for ${resolvedFolder}...`, 'update-apps');
+        const pullArgs = composeExecArgs(projectName, 'frappe', ['git', '-C', `apps/${resolvedFolder}`, 'pull', '--ff-only']);
         const pullRes = await execPromise(
           runtimeCmd,
           pullArgs,
@@ -121,16 +137,29 @@ export const orchestrateBenchUpdate = (
         );
         if (pullRes.code !== 0) {
           throw new Error(
-            `Failed to pull "${appSlug}" with --ff-only (check for local changes or diverged history): ${pullRes.stderr || pullRes.stdout}`
+            `Failed to pull "${resolvedFolder}" with --ff-only (check for local changes or diverged history): ${pullRes.stderr || pullRes.stdout}`
           );
         }
 
-        const hasPythonMeta =
-          fs.existsSync(path.join(appDir, 'pyproject.toml')) ||
-          fs.existsSync(path.join(appDir, 'setup.py'));
+        let hasPythonMeta = false;
+        if (process.platform === 'win32') {
+          const metaCheck = await execPromise(
+            runtimeCmd,
+            composeExecArgs(projectName, 'frappe', ['sh', '-c', 'test -f "$1/pyproject.toml" || test -f "$1/setup.py"', '_', `apps/${resolvedFolder}`]),
+            bench.path,
+            undefined,
+            runtimeEnv,
+            { idleTimeout: 15_000, maxTimeout: 30_000 },
+          );
+          hasPythonMeta = metaCheck.code === 0;
+        } else {
+          hasPythonMeta =
+            fs.existsSync(path.join(appDir, 'pyproject.toml')) ||
+            fs.existsSync(path.join(appDir, 'setup.py'));
+        }
         if (hasPythonMeta) {
-          context.log('info', `Refreshing Python package for ${appSlug}...`, 'update-apps');
-          const pipArgs = composeBenchArgs(projectName, ['pip', 'install', '-e', `apps/${appSlug}`]);
+          context.log('info', `Refreshing Python package for ${resolvedFolder}...`, 'update-apps');
+          const pipArgs = composeBenchArgs(projectName, ['pip', 'install', '-e', `apps/${resolvedFolder}`]);
           const pipRes = await execPromise(
             runtimeCmd,
             pipArgs,
@@ -140,12 +169,12 @@ export const orchestrateBenchUpdate = (
             { idleTimeout: 5 * 60 * 1000, maxTimeout: MAX_WALL_CLOCK_MS },
           );
           if (pipRes.code !== 0) {
-            throw new Error(`Failed to refresh Python dependencies for "${appSlug}": ${pipRes.stderr || pipRes.stdout}`);
+            throw new Error(`Failed to refresh Python dependencies for "${resolvedFolder}": ${pipRes.stderr || pipRes.stdout}`);
           }
         }
 
-        context.log('info', `Building assets for ${appSlug}...`, 'update-apps');
-        const buildArgs = composeBenchArgs(projectName, ['build', '--app', appSlug]);
+        context.log('info', `Building assets for ${resolvedFolder}...`, 'update-apps');
+        const buildArgs = composeBenchArgs(projectName, ['build', '--app', resolvedFolder]);
         const buildRes = await execPromise(
           runtimeCmd,
           buildArgs,
@@ -155,7 +184,15 @@ export const orchestrateBenchUpdate = (
           { idleTimeout: 10 * 60 * 1000, maxTimeout: MAX_WALL_CLOCK_MS },
         );
         if (buildRes.code !== 0) {
-          context.log('warning', `Asset build reported an issue for ${appSlug}: ${buildRes.stderr || buildRes.stdout}`, 'update-apps');
+          context.log('warning', `Asset build reported an issue for ${resolvedFolder}: ${buildRes.stderr || buildRes.stdout}`, 'update-apps');
+        }
+
+        // Persist updated Frappe version immediately after frappe finishes so partial failures don't leave DB stale.
+        if (appSlug === 'frappe') {
+          const metaAfterFrappe = readBenchInstalledAppsMeta(bench.path);
+          if (metaAfterFrappe.frappe?.version && metaAfterFrappe.frappe.version !== bench.frappeVersion) {
+            await benchesRepo.update(bench.id, { frappeVersion: metaAfterFrappe.frappe.version });
+          }
         }
       }
 

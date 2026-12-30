@@ -158,16 +158,22 @@
                     v-else-if="getBenchVersion(site.benchId)"
                     class="text-xs font-mono text-ink-gray-5"
                   >{{ getBenchVersion(site.benchId) }}</span>
-                  <Button
+                  <Tooltip
                     v-if="isBenchRunning(site.benchId)"
-                    variant="ghost"
-                    :icon="'lucide-external-link'"
-                    class="!size-7 -my-1.5 transition-opacity"
-                    :class="[modelValue === site.id ? 'text-ink-gray-9 opacity-100' : 'text-ink-gray-5 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:text-ink-gray-9']"
-                    tooltip="Open in Browser"
-                    :disabled="!isBenchRunning(site.benchId) || updating || isResourceBusy(site.id) || (site.status !== 'ready' && site.status !== 'failure')"
-                    @click.stop="$emit('openExternal', site.id)"
-                  />
+                    :text="updating || isResourceBusy(site.id) ? 'Wait for current operation to finish' : (site.status !== 'ready' && site.status !== 'failure' ? 'Wait for site to be ready' : 'Open in Browser')"
+                  >
+                    <span class="inline-flex">
+                      <Button
+                        variant="ghost"
+                        :icon="'lucide-external-link'"
+                        class="!size-7 -my-1.5 transition-opacity"
+                        :class="[modelValue === site.id ? 'text-ink-gray-9 opacity-100' : 'text-ink-gray-5 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:text-ink-gray-9']"
+                        aria-label="Open in Browser"
+                        :disabled="!isBenchRunning(site.benchId) || updating || isResourceBusy(site.id) || (site.status !== 'ready' && site.status !== 'failure')"
+                        @click.stop="$emit('openExternal', site.id)"
+                      />
+                    </span>
+                  </Tooltip>
                 </div>
               </ListCell>
             </ListRow>
@@ -180,7 +186,7 @@
 
 <script setup lang="ts">
 import { computed, reactive, watch } from 'vue';
-import { Button, FormControl, ScrollArea } from 'frappe-ui';
+import { Button, FormControl, ScrollArea, Tooltip } from 'frappe-ui';
 import { List, ListCell, ListRow, ListRows } from 'frappe-ui/list';
 import FirstRunGuide, { type FirstRunGuideLink } from '@frappe-local/renderer/components/FirstRunGuide.vue';
 import StatePanel from '@frappe-local/renderer/components/ui/StatePanel.vue';

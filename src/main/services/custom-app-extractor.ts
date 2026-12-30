@@ -134,7 +134,26 @@ function toExtractedAppMetadata(
   };
 }
 
+const isAllowedGitRepoUrl = (rawUrl: string): boolean => {
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed.startsWith('-') || /[\r\n\0]/.test(trimmed)) {
+    return false;
+  }
+  if (/^git@[a-zA-Z0-9._-]+:[a-zA-Z0-9._/-]+(?:\.git)?$/.test(trimmed)) {
+    return true;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:' || parsed.protocol === 'ssh:';
+  } catch {
+    return false;
+  }
+};
+
 export async function extractGithubAppMetadata(repoUrl: string): Promise<ExtractedAppMetadata> {
+  if (!isAllowedGitRepoUrl(repoUrl)) {
+    throw new Error(`Unsupported or unsafe Git repository URL: ${repoUrl}`);
+  }
   logger.info(`Extracting metadata from github repo: ${repoUrl}`);
   const info = await extractFromGit(repoUrl, {
     git: bundledGitRunner,

@@ -13,9 +13,7 @@
         :frappe-version="bench.frappeVersion"
         :loading-app-id="updating ? pendingRemoveId || 'adding' : null"
         @add-app="$emit('addApp', $event)"
-        @remove-app="$emit('removeApp', $event)"
         @install-app="$emit('addApp', $event)"
-        @uninstall-app="$emit('removeApp', $event)"
       />
     </div>
   </ScrollArea>

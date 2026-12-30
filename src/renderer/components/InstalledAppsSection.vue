@@ -41,6 +41,7 @@
         <img
           v-if="getAppInfo(appId).icon && !imageErrors[appId]"
           :src="getAppInfo(appId).icon"
+          alt=""
           class="size-10 shrink-0 rounded-6 object-cover ring-1 ring-outline-gray-2"
           @error="imageErrors[appId] = true"
         >

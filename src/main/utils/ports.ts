@@ -1,7 +1,7 @@
 import net from 'node:net';
 
 const MIN_PORT = 1024;
-const MAX_PORT = 65535;
+const MAX_PORT = 64535; // Keep httpPort + 1000 (socket.io port) <= 65535
 
 const normalizePort = (port: number): number => Math.trunc(port);
 

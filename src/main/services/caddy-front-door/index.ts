@@ -96,8 +96,8 @@ class CaddyFrontDoor {
     stopPidFromFile();
     pruneStaleCaddySiteCertificates(routes.map((route) => route.siteHost));
 
-    fs.mkdirSync(CADDY_RUNTIME_DIR, { recursive: true });
-    fs.writeFileSync(CADDY_CONFIG_PATH, desiredConfig, 'utf8');
+    fs.mkdirSync(CADDY_RUNTIME_DIR, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(CADDY_CONFIG_PATH, desiredConfig, { encoding: 'utf8', mode: 0o600 });
     this.available = true;
 
     return await new Promise<boolean>((resolve) => {

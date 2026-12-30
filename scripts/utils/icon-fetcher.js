@@ -1,76 +1,112 @@
-import https from 'node:https';
-import http from 'node:http';
+import net from 'node:net';
 import { Buffer } from 'node:buffer';
 
-export async function fetchRemoteIconAsDataUrl(url, timeoutMs = 5000) {
-  if (!url || typeof url !== 'string' || (!url.startsWith('http://') && !url.startsWith('https://'))) {
+const MAX_ICON_BYTES = 2 * 1024 * 1024;
+const MAX_REDIRECTS = 3;
+const ALLOWED_IMAGE_MIME_TYPES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/jpg',
+  'image/gif',
+  'image/webp',
+  'image/svg+xml',
+  'image/x-icon',
+  'image/vnd.microsoft.icon',
+  'image/avif',
+]);
+
+function isPrivateOrLocalHost(hostname) {
+  const lower = hostname.trim().toLowerCase().replace(/^\[|\]$/g, '');
+  if (lower === 'localhost' || lower.endsWith('.localhost') || lower.endsWith('.local') || lower === '0.0.0.0' || lower === '::1') {
+    return true;
+  }
+  const ipVersion = net.isIP(lower);
+  if (ipVersion === 4) {
+    const parts = lower.split('.').map((part) => Number.parseInt(part, 10));
+    if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n))) return true;
+    const [a, b] = parts;
+    return a === 0 || a === 10 || a === 127 || (a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
+  }
+  if (ipVersion === 6) {
+    return lower.startsWith('fc') || lower.startsWith('fd') || lower.startsWith('fe80:') || lower.startsWith('::ffff:127.');
+  }
+  return false;
+}
+
+function inferContentType(url, headerValue) {
+  const raw = (headerValue || '').split(';')[0].trim().toLowerCase();
+  if (raw && ALLOWED_IMAGE_MIME_TYPES.has(raw)) {
+    return raw;
+  }
+  if (!raw || raw === 'application/octet-stream') {
+    const pathname = url.pathname.toLowerCase();
+    if (pathname.endsWith('.svg')) return 'image/svg+xml';
+    if (pathname.endsWith('.jpg') || pathname.endsWith('.jpeg')) return 'image/jpeg';
+    if (pathname.endsWith('.webp')) return 'image/webp';
+    if (pathname.endsWith('.gif')) return 'image/gif';
+    if (pathname.endsWith('.ico')) return 'image/x-icon';
+    if (pathname.endsWith('.png')) return 'image/png';
+  }
+  return null;
+}
+
+export async function fetchRemoteIconAsDataUrl(rawUrl, timeoutMs = 5000) {
+  if (!rawUrl || typeof rawUrl !== 'string') {
     return undefined;
   }
 
-  if (typeof globalThis.fetch === 'function') {
-    try {
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
-      const res = await globalThis.fetch(url, { signal: controller.signal });
-      clearTimeout(timeoutId);
-
-      if (res.ok) {
-        const arrayBuffer = await res.arrayBuffer();
-        const buffer = Buffer.from(arrayBuffer);
-        const base64 = buffer.toString('base64');
-        const contentType = (res.headers.get('content-type') || '').split(';')[0].trim() ||
-          (url.endsWith('.svg') ? 'image/svg+xml' : 'image/png');
-        return `data:${contentType};base64,${base64}`;
-      }
-    } catch {
-      // Fall through to http/https fallback
-    }
+  let currentUrl;
+  try {
+    currentUrl = new URL(rawUrl.trim());
+  } catch {
+    return undefined;
   }
 
-  return new Promise((resolve) => {
-    const download = (targetUrl, redirectsLeft = 3) => {
-      if (redirectsLeft <= 0) {
-        resolve(undefined);
-        return;
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+
+  try {
+    for (let redirectsLeft = MAX_REDIRECTS; redirectsLeft >= 0; redirectsLeft--) {
+      if (currentUrl.protocol !== 'http:' && currentUrl.protocol !== 'https:') {
+        return undefined;
+      }
+      if (isPrivateOrLocalHost(currentUrl.hostname)) {
+        return undefined;
       }
 
-      const client = targetUrl.startsWith('https://') ? https : http;
-      const req = client.get(targetUrl, (res) => {
-        if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
-          req.destroy();
-          download(res.headers.location, redirectsLeft - 1);
-          return;
-        }
-
-        if (res.statusCode !== 200) {
-          req.destroy();
-          resolve(undefined);
-          return;
-        }
-
-        const chunks = [];
-        res.on('data', (chunk) => chunks.push(chunk));
-        res.on('end', () => {
-          try {
-            const buffer = Buffer.concat(chunks);
-            const base64 = buffer.toString('base64');
-            const contentType = (res.headers['content-type'] || '').split(';')[0].trim() ||
-              (targetUrl.endsWith('.svg') ? 'image/svg+xml' : 'image/png');
-            resolve(`data:${contentType};base64,${base64}`);
-          } catch {
-            resolve(undefined);
-          }
-        });
-        res.on('error', () => resolve(undefined));
+      const res = await globalThis.fetch(currentUrl.toString(), {
+        signal: controller.signal,
+        redirect: 'manual',
       });
 
-      req.on('error', () => resolve(undefined));
-      req.setTimeout(timeoutMs, () => {
-        req.destroy();
-        resolve(undefined);
-      });
-    };
+      if (res.status >= 300 && res.status < 400) {
+        const location = res.headers.get('location');
+        if (!location || redirectsLeft === 0) return undefined;
+        try {
+          currentUrl = new URL(location, currentUrl);
+        } catch {
+          return undefined;
+        }
+        continue;
+      }
 
-    download(url);
-  });
+      if (!res.ok) return undefined;
+
+      const declaredLength = Number.parseInt(res.headers.get('content-length') || '', 10);
+      if (Number.isFinite(declaredLength) && declaredLength > MAX_ICON_BYTES) return undefined;
+
+      const contentType = inferContentType(currentUrl, res.headers.get('content-type'));
+      if (!contentType) return undefined;
+
+      const arrayBuffer = await res.arrayBuffer();
+      if (arrayBuffer.byteLength === 0 || arrayBuffer.byteLength > MAX_ICON_BYTES) return undefined;
+
+      return `data:${contentType};base64,${Buffer.from(arrayBuffer).toString('base64')}`;
+    }
+    return undefined;
+  } catch {
+    return undefined;
+  } finally {
+    clearTimeout(timeoutId);
+  }
 }

@@ -257,6 +257,10 @@ export const triggerUpdateDownload = async (): Promise<void> => {
   return downloadInFlight;
 };
 
+let installingUpdate = false;
+
+export const isUpdateInstallInProgress = (): boolean => installingUpdate;
+
 export const triggerUpdateInstall = async (): Promise<void> => {
   updaterLogger.info('Triggering update installation via IPC...');
   if (!app.isPackaged) {
@@ -274,6 +278,7 @@ export const triggerUpdateInstall = async (): Promise<void> => {
 
     if (macUpdater.squirrelDownloadedUpdate && macUpdater.nativeUpdater?.quitAndInstall) {
       updaterLogger.info('macOS: Squirrel.Mac update ready, invoking native quitAndInstall...');
+      installingUpdate = true;
       macUpdater.nativeUpdater.quitAndInstall();
       return;
     } else if (!macUpdater.squirrelDownloadedUpdate) {
@@ -282,5 +287,6 @@ export const triggerUpdateInstall = async (): Promise<void> => {
     }
   }
 
+  installingUpdate = true;
   autoUpdater.quitAndInstall(false, true);
 };

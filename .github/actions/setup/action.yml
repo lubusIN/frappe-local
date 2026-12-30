@@ -22,7 +22,7 @@ runs:
       shell: bash
       working-directory: frappe-brewery/packages/extract
       run: |
-        npm install --no-audit --no-fund
+        npm ci --no-audit --no-fund
         npm run build
 
     - name: Install dependencies
@@ -30,4 +30,4 @@ runs:
       working-directory: frappe-local
       env:
         ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
-      run: npm install --no-audit --no-fund
+      run: npm ci --no-audit --no-fund

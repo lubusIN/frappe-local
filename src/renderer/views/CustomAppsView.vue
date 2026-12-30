@@ -170,6 +170,7 @@
             <img
               v-if="row.icon && !imageErrors[row.id]"
               :src="row.icon"
+              alt=""
               class="size-full object-cover"
               @error="imageErrors[row.id] = true"
             >
@@ -621,7 +622,6 @@ const applyImport = async (analysis: CustomAppImportAnalysis, mode: 'update' | '
       await ipc.createCustomApp(app);
     }
 
-    await refresh(true);
     const total = analysis.newApps.length + analysis.conflicts.length;
     const verb = mode === 'replace' ? 'Replaced list with' : 'Imported';
     toast.success(`${verb} ${total} ${total === 1 ? 'app' : 'apps'}.`);
@@ -629,6 +629,7 @@ const applyImport = async (analysis: CustomAppImportAnalysis, mode: 'update' | '
   } catch (err) {
     toast.error(err instanceof Error ? err.message : 'Failed to import custom apps.');
   } finally {
+    await refresh(true).catch(() => {});
     importing.value = false;
     importMode.value = null;
   }

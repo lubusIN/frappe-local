@@ -38,9 +38,33 @@ const splitCommand = (commandLine: string): string[] => {
   return commandLine.match(/(?:[^\s"]+|"[^"]*")+/g)?.map((part) => part.replace(/^"|"$/g, '')) ?? [];
 };
 
+const ALLOWED_EDITOR_COMMANDS = new Set([
+  'code',
+  'code-insiders',
+  'cursor',
+  'codium',
+  'zed',
+  'subl',
+  'atom',
+  'idea',
+  'webstorm',
+  'pycharm',
+  'nvim',
+  'vim',
+]);
+
+const isSafeEditorCommand = (command: string): boolean => {
+  const base = path.basename(command).toLowerCase().replace(/\.(exe|cmd|bat)$/i, '');
+  if (ALLOWED_EDITOR_COMMANDS.has(base)) {
+    return true;
+  }
+  return path.isAbsolute(command) && fs.existsSync(command) && !/[&|<>^%\r\n]/.test(command);
+};
+
 const openInEditor = async (targetPath: string, editorPreference: string): Promise<boolean> => {
   const [prefCommand, ...prefArgs] = splitCommand(editorPreference.trim() || 'code');
-  if (!prefCommand) {
+  if (!prefCommand || !isSafeEditorCommand(prefCommand)) {
+    bootstrapLogger.warn(`rejected unsupported editor command: ${prefCommand}`);
     return false;
   }
 
@@ -51,7 +75,7 @@ const openInEditor = async (targetPath: string, editorPreference: string): Promi
       const childProcess = spawn(command, [...prefArgs, targetPath], {
         detached: true,
         stdio: 'ignore',
-        shell: process.platform === 'win32',
+        shell: false,
         env,
       });
 

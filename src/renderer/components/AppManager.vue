@@ -119,6 +119,7 @@
                 <img
                   v-if="app.icon && !imageErrors[app.appId]"
                   :src="app.icon"
+                  alt=""
                   class="size-10 shrink-0 rounded-6 object-cover ring-1 ring-outline-gray-2"
                   @error="imageErrors[app.appId] = true"
                 >
@@ -145,87 +146,40 @@
 
               <!-- Right Actions -->
               <div class="flex shrink-0 items-center gap-1.5">
-                <Dropdown
-                  v-if="context === 'bench' && (app.isActive || app.appId === 'frappe')"
-                  :options="getAppOpenOptions(app)"
+                <Tooltip
+                  v-if="context === 'bench'"
+                  :text="app.compatibilityStatus === 'blocked' ? app.supportText : (disabled ? disabledActionReason : 'Get app')"
+                  :hover-delay="disabled || app.compatibilityStatus === 'blocked' ? 0 : undefined"
                 >
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    :disabled="getAppOpenOptions(app).every(o => Boolean(o.disabled))"
-                  >
-                    Open In
-                  </Button>
-                </Dropdown>
-
-                <template v-if="app.appId === 'frappe'">
-                  <Badge
-                    theme="gray"
-                    variant="subtle"
-                  >
-                    Core App
-                  </Badge>
-                </template>
-                <template v-else-if="context === 'bench'">
-                  <Button
-                    v-if="app.isActive"
-                    variant="outline"
-                    theme="red"
-                    size="sm"
-                    :disabled="disabled || (loadingAppId !== null && loadingAppId !== app.appId)"
-                    :loading="loadingAppId === app.appId"
-                    @click.stop="emit('remove-app', app.appId)"
-                  >
-                    Remove
-                  </Button>
-                  <Tooltip
-                    v-else
-                    :text="app.compatibilityStatus === 'blocked' ? app.supportText : (disabled ? disabledActionReason : 'Get app')"
-                    :hover-delay="disabled ? 0 : undefined"
-                  >
-                    <span class="inline-flex">
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        icon="lucide-download"
-                        aria-label="Get app"
-                        :disabled="disabled || app.compatibilityStatus === 'blocked' || (loadingAppId !== null && loadingAppId !== app.appId)"
-                        :loading="loadingAppId === app.appId"
-                        @click.stop="emit('add-app', app.appId)"
-                      />
-                    </span>
-                  </Tooltip>
-                </template>
-                <template v-else-if="context === 'site'">
-                  <Button
-                    v-if="app.isActive"
-                    variant="outline"
-                    theme="red"
-                    size="sm"
-                    :disabled="disabled || (loadingAppId !== null && loadingAppId !== app.appId)"
-                    :loading="loadingAppId === app.appId"
-                    @click.stop="emit('uninstall-app', app.appId)"
-                  >
-                    Uninstall
-                  </Button>
-                  <Tooltip
-                    v-else
-                    :text="app.compatibilityStatus === 'blocked' ? app.supportText : (disabled ? disabledActionReason : 'Install app')"
-                    :hover-delay="disabled ? 0 : undefined"
-                  >
-                    <span class="inline-flex">
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        icon="lucide-plus"
-                        aria-label="Install app"
-                        :disabled="disabled || app.compatibilityStatus === 'blocked' || (loadingAppId !== null && loadingAppId !== app.appId)"
-                        :loading="loadingAppId === app.appId"
-                        @click.stop="emit('install-app', app.appId)"
-                      />
-                    </span>
-                  </Tooltip>
-                </template>
+                  <span class="inline-flex">
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      icon="lucide-download"
+                      aria-label="Get app"
+                      :disabled="disabled || app.compatibilityStatus === 'blocked' || (loadingAppId !== null && loadingAppId !== app.appId)"
+                      :loading="loadingAppId === app.appId"
+                      @click.stop="emit('add-app', app.appId)"
+                    />
+                  </span>
+                </Tooltip>
+                <Tooltip
+                  v-else-if="context === 'site'"
+                  :text="app.compatibilityStatus === 'blocked' ? app.supportText : (disabled ? disabledActionReason : 'Install app')"
+                  :hover-delay="disabled || app.compatibilityStatus === 'blocked' ? 0 : undefined"
+                >
+                  <span class="inline-flex">
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      icon="lucide-plus"
+                      aria-label="Install app"
+                      :disabled="disabled || app.compatibilityStatus === 'blocked' || (loadingAppId !== null && loadingAppId !== app.appId)"
+                      :loading="loadingAppId === app.appId"
+                      @click.stop="emit('install-app', app.appId)"
+                    />
+                  </span>
+                </Tooltip>
               </div>
             </div>
           </div>
@@ -264,18 +218,13 @@
 </template>
 
 <script setup lang="ts">
-import { FormControl, Button, Dropdown, Badge, Tooltip, toast } from 'frappe-ui';
+import { FormControl, Button, Tooltip, toast } from 'frappe-ui';
 import AppDetailsDialog, { type AppDetailsData } from '@frappe-local/renderer/components/dialogs/AppDetailsDialog.vue';
 import EmptyState from '@frappe-local/renderer/components/ui/EmptyState.vue';
-import { computed, ref} from 'vue';
+import { computed, ref } from 'vue';
 import { checkAppFrappeCompatibility, type CatalogAppItem } from '@frappe-local/shared/core';
-import { useAppCatalogFilters, useBenches, useCustomApps } from '@frappe-local/renderer/composables/data';
-import { useEditorStatus, useIpc } from '@frappe-local/renderer/composables/system';
-import { useAppHealth } from '@frappe-local/renderer/composables/system/useAppHealth';
-
-const { isEditorInstalled } = useEditorStatus();
-const { health } = useAppHealth();
-const isWindows = computed(() => health.value?.platform === 'win32');
+import { useAppCatalogFilters, useCustomApps } from '@frappe-local/renderer/composables/data';
+import { useIpc } from '@frappe-local/renderer/composables/system';
 
 const props = withDefaults(
   defineProps<{
@@ -305,56 +254,8 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   (e: 'add-app', appId: string): void;
-  (e: 'remove-app', appId: string): void;
   (e: 'install-app', appId: string): void;
-  (e: 'uninstall-app', appId: string): void;
 }>();
-
-const { openAppInEditor, error: openError } = useBenches();
-
-interface AppItem {
-  appId: string;
-  appName: string;
-}
-
-interface DropdownOption {
-  label: string;
-  icon?: string;
-  disabled?: boolean;
-  onClick?: () => void | Promise<void>;
-}
-
-const getAppOpenOptions = (app: AppItem): DropdownOption[] => {
-  const options: DropdownOption[] = [];
-
-  if (!isWindows.value) {
-    options.push({
-      label: 'VS Code',
-      icon: 'lucide-code',
-      disabled: !isEditorInstalled.value,
-      onClick: async () => {
-        await openAppInEditor(props.resourceId ?? null, app.appId, false);
-        if (openError.value) {
-          toast.error(openError.value);
-        }
-      },
-    });
-  }
-
-  options.push({
-    label: isWindows.value ? 'VS Code' : 'Dev Container',
-    icon: 'lucide-box',
-    disabled: !isEditorInstalled.value || props.benchStatus !== 'running',
-    onClick: async () => {
-      await openAppInEditor(props.resourceId ?? null, app.appId, true);
-      if (openError.value) {
-        toast.error(openError.value);
-      }
-    },
-  });
-
-  return options;
-};
 
 const frappeVersionRef = computed(() => props.frappeVersion);
 

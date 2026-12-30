@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { getActiveTaskSignal } from '@frappe-local/main/services';
+import { getActiveTaskSignal } from './abort-context';
 
 import { getBinaryPath } from './binaries';
 

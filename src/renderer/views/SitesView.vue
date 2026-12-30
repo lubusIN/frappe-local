@@ -17,14 +17,18 @@
       >
         <PageHeaderTitle title="Sites" />
         <div class="flex items-center gap-1 [-webkit-app-region:no-drag]">
-          <Button
-            size="sm"
-            variant="solid"
-            :icon-left="'lucide-plus'"
-            label="Create"
-            :disabled="loading || creatableBenches.length === 0"
-            @click="showCreateSiteModal = true"
-          />
+          <Tooltip :text="loading || creatableBenches.length === 0 ? 'Start or create a bench first' : 'Create site'">
+            <span class="inline-flex">
+              <Button
+                size="sm"
+                variant="solid"
+                :icon-left="'lucide-plus'"
+                label="Create"
+                :disabled="loading || creatableBenches.length === 0"
+                @click="showCreateSiteModal = true"
+              />
+            </span>
+          </Tooltip>
         </div>
       </div>
 
@@ -68,14 +72,18 @@
           v-if="selectedSite"
           class="flex shrink-0 items-center gap-2 [-webkit-app-region:no-drag]"
         >
-          <Button
-            variant="subtle"
-            size="sm"
-            :icon-left="'lucide-external-link'"
-            label="Open Site"
-            :disabled="!isBenchRunning(selectedSite.benchId) || updating || isResourceBusy(selectedSite.id) || (selectedSite.status !== 'ready' && selectedSite.status !== 'failure')"
-            @click="ipc.openSiteExternal(selectedSite.id)"
-          />
+          <Tooltip :text="!isBenchRunning(selectedSite.benchId) ? 'Start the bench first' : (updating || isResourceBusy(selectedSite.id) ? 'Wait for current operation to finish' : (selectedSite.status !== 'ready' && selectedSite.status !== 'failure' ? 'Wait for site to be ready' : 'Open site in browser'))">
+            <span class="inline-flex">
+              <Button
+                variant="subtle"
+                size="sm"
+                :icon-left="'lucide-external-link'"
+                label="Open Site"
+                :disabled="!isBenchRunning(selectedSite.benchId) || updating || isResourceBusy(selectedSite.id) || (selectedSite.status !== 'ready' && selectedSite.status !== 'failure')"
+                @click="ipc.openSiteExternal(selectedSite.id)"
+              />
+            </span>
+          </Tooltip>
           <Dropdown
             :options="getSiteDetailMoreActions(selectedSite)"
             align="end"
@@ -195,7 +203,7 @@
                 :frappe-version="selectedBenchForSiteApps?.frappeVersion"
                 :can-mutate="canActivateSelectedSiteApps"
                 :updating="updating"
-                :activating-app-id="activatingSiteAppId"
+                :activating-app-id="activatingSiteApp && activatingSiteApp.siteId === selectedSite.id ? activatingSiteApp.appId : null"
                 @add-app="onActivateSiteApp"
                 @remove-app="onRequestDeactivateSiteApp"
               />
@@ -275,7 +283,7 @@
 </template>
 
 <script setup lang="ts">
-import { Badge, Button, Dropdown, PageHeaderBase, PageHeaderTitle, ScrollArea, Tabs, toast } from 'frappe-ui';
+import { Badge, Button, Dropdown, PageHeaderBase, PageHeaderTitle, ScrollArea, Tabs, Tooltip, toast } from 'frappe-ui';
 import { computed, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import ConfirmationDialog from '@frappe-local/renderer/components/dialogs/ConfirmationDialog.vue';
@@ -319,7 +327,7 @@ const {
 
 const { tasks, activeLogTaskId: selectedTaskId } = useProgressCenter();
 
-const activatingSiteAppId = ref<string | null>(null);
+const activatingSiteApp = ref<{ siteId: string; appId: string } | null>(null);
 
 const refresh = async (force = false) => {
   await load(force);
@@ -711,7 +719,7 @@ const onActivateSiteApp = async (appId: string) => {
     return;
   }
 
-  activatingSiteAppId.value = appId;
+  activatingSiteApp.value = { siteId: site.id, appId };
   const nextApps = Array.from(new Set([...existingApps, appId]));
 
   const promise = runAndWaitForTask(
@@ -740,7 +748,9 @@ const onActivateSiteApp = async (appId: string) => {
   } catch {
     // Error handled by toast
   } finally {
-    activatingSiteAppId.value = null;
+    if (activatingSiteApp.value?.siteId === site.id && activatingSiteApp.value?.appId === appId) {
+      activatingSiteApp.value = null;
+    }
   }
 };
 

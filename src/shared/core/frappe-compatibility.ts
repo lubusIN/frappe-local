@@ -6,7 +6,8 @@ type ParsedSemver = {
 };
 
 const parseSemver = (value: string): ParsedSemver | null => {
-  const match = value.trim().match(/^v?(\d+)(?:\.(\d+))?(?:\.(\d+))?([^\s]*)/i);
+  const withoutBuild = value.trim().split('+', 1)[0] ?? '';
+  const match = withoutBuild.match(/^v?(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:-([^\s]+))?$/i);
   if (!match) return null;
   return {
     major: Number(match[1]),
@@ -28,10 +29,23 @@ const satisfiesClause = (version: ParsedSemver, rawClause: string): boolean => {
   const clause = rawClause.trim();
   if (!clause || clause === '*') return true;
 
-  const caretOrTilde = clause.match(/^(?:~=?|\^)\s*(.+)$/);
-  if (caretOrTilde?.[1]) {
-    const target = parseSemver(caretOrTilde[1]);
+  const tilde = clause.match(/^~=?\s*(.+)$/);
+  if (tilde?.[1]) {
+    const target = parseSemver(tilde[1]);
+    return target
+      ? version.major === target.major && version.minor === target.minor && compareSemver(version, target) >= 0
+      : true;
+  }
+
+  const caret = clause.match(/^\^\s*(.+)$/);
+  if (caret?.[1]) {
+    const target = parseSemver(caret[1]);
     return target ? version.major === target.major && compareSemver(version, target) >= 0 : true;
+  }
+
+  const minorWildcard = clause.match(/^(?:==?\s*)?v?(\d+)\.(\d+)\.\*$/);
+  if (minorWildcard?.[1] && minorWildcard?.[2]) {
+    return version.major === Number(minorWildcard[1]) && version.minor === Number(minorWildcard[2]);
   }
 
   const wildcard = clause.match(/^(?:==?\s*)?v?(\d+)(?:\.\*)?$/);
@@ -39,7 +53,7 @@ const satisfiesClause = (version: ParsedSemver, rawClause: string): boolean => {
     return version.major === Number(wildcard[1]);
   }
 
-  const comparison = clause.match(/^(>=|<=|>|<|==|=)\s*(.+)$/);
+  const comparison = clause.match(/^(>=|<=|>|<|!=|==|=)\s*(.+)$/);
   if (!comparison?.[1] || !comparison[2]) return true;
   const target = parseSemver(comparison[2]);
   if (!target) return true;
@@ -50,6 +64,7 @@ const satisfiesClause = (version: ParsedSemver, rawClause: string): boolean => {
     case '<=': return diff <= 0;
     case '>': return diff > 0;
     case '<': return diff < 0;
+    case '!=': return diff !== 0;
     default: return diff === 0;
   }
 };

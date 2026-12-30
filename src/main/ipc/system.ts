@@ -49,6 +49,19 @@ export const registerSystemIpc = (
 
     if (checkType === 'system-restart') {
       if (process.platform !== 'win32') return false;
+      const { dialog } = await import('electron');
+      const { response } = await dialog.showMessageBox({
+        type: 'warning',
+        buttons: ['Restart Now', 'Cancel'],
+        defaultId: 1,
+        cancelId: 1,
+        title: 'Restart Computer',
+        message: 'Restart your computer now to complete WSL2 setup?',
+        detail: 'Any unsaved work in other applications may be lost.',
+      });
+      if (response !== 0) {
+        return false;
+      }
       mainLogger.info('Triggering system restart...');
       await execPromise('shutdown', ['/r', '/t', '0']);
       return true;
@@ -202,9 +215,29 @@ export const registerSystemIpc = (
   });
 
   ipcMainLike.handle(ipcChannels.diagnosticsResetDevState, async (): Promise<boolean> => {
-    BrowserWindow.getAllWindows()[0]?.webContents.send(ipcChannels.appLifecycleState, {
-      state: 'resetting'
-    });
+    const broadcastLifecycle = (state: 'resetting' | 'ready') => {
+      BrowserWindow.getAllWindows().forEach((win) => {
+        if (!win.isDestroyed()) {
+          win.webContents.send(ipcChannels.appLifecycleState, { state });
+        }
+      });
+    };
+
+    const activeTasks = (taskRunner.listTasks?.() ?? []).filter((task) => task.status === 'running' || task.status === 'queued' || task.status === 'cancelling');
+    if (activeTasks.length > 0) {
+      throw new Error('Cannot reset environment while background tasks are running. Cancel or wait for them to finish first.');
+    }
+
+    const isSafeToRemoveDir = (candidate: string): boolean => {
+      const resolved = path.resolve(candidate);
+      const root = path.parse(resolved).root;
+      const home = path.resolve(os.homedir());
+      const cwd = path.resolve(process.cwd());
+      return Boolean(resolved) && resolved !== root && resolved !== home && resolved !== cwd;
+    };
+
+    broadcastLifecycle('resetting');
+    try {
     mainLogger.info('RESET initiated. Evaluating system state...');
     const benches = await repositories.benches.findAll();
     let podmanMachineRemovalError: Error | null = null;
@@ -249,6 +282,10 @@ export const registerSystemIpc = (
       mainLogger.info(`RESET Cleaning: Evaluating ${benches.length} recorded bench folder(s) for removal...`);
       for (const bench of benches) {
         try {
+          if (!isSafeToRemoveDir(bench.path)) {
+            mainLogger.warn(`RESET Safety: Refusing to remove unsafe bench path: ${bench.path}`);
+            continue;
+          }
           if (fs.existsSync(bench.path)) {
             await fs.promises.rm(bench.path, { recursive: true, force: true });
             mainLogger.info(`Removed bench folder: ${bench.path}`);
@@ -264,15 +301,18 @@ export const registerSystemIpc = (
     }
 
     const settings = await getCurrentSettings(repositories.settings);
+    const resolvedSettingsStorage = settings?.storagePath ? resolveUserPath(settings.storagePath) : '';
     const managedBenchesDirectories = new Set([
       path.join(runtimePaths.userDataPath, 'benches'),
-      ...(settings?.storagePath
-        ? [path.join(resolveUserPath(settings.storagePath), 'benches')]
-        : []),
+      ...(resolvedSettingsStorage ? [path.join(resolvedSettingsStorage, 'benches')] : []),
     ]);
 
     for (const benchesDir of managedBenchesDirectories) {
       try {
+        if (!isSafeToRemoveDir(benchesDir)) {
+          mainLogger.warn(`RESET Safety: Refusing to remove unsafe benches directory: ${benchesDir}`);
+          continue;
+        }
         if (fs.existsSync(benchesDir)) {
           await fs.promises.rm(benchesDir, { recursive: true, force: true });
           mainLogger.info(`Removed dormant benches folder: ${benchesDir}`);
@@ -330,6 +370,9 @@ export const registerSystemIpc = (
 
     mainLogger.info('RESET completed successfully.');
     return true;
+    } finally {
+      broadcastLifecycle('ready');
+    }
   });
 
   ipcMainLike.handle(ipcChannels.systemResourcesGet, (): SystemResources => {
