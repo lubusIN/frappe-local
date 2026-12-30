@@ -89,6 +89,7 @@ jobs:
 
       - name: Inject Override Version
         if: inputs.override_version != ''
+        shell: bash
         env:
           OVERRIDE_VERSION: ${{ inputs.override_version }}
         run: npm version "$OVERRIDE_VERSION" --no-git-tag-version
