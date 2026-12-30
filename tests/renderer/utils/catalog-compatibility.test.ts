@@ -8,7 +8,7 @@ const app: CatalogAppItem = {
   description: 'ERP app',
   source: 'https://github.com/frappe/erpnext',
   version: '15.0.0',
-  category: 'business',
+  category: 'applications',
   compatibility: {
     minimumFrappeVersion: '15.0.0',
     maximumFrappeVersion: '15.2.0',

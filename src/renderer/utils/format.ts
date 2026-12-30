@@ -30,5 +30,44 @@ export const formatStatus = (status: string, context?: StatusContext) => {
 };
 
 export const formatTime = (value: string | Date | number): string => {
-  return new Date(value).toLocaleString();
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? 'Unknown' : date.toLocaleString();
+};
+
+export const formatRelativeTime = (value: string | Date | number): string => {
+  const date = new Date(value);
+  const diffMs = Date.now() - date.getTime();
+  if (Number.isNaN(diffMs) || diffMs < 0) {
+    return 'just now';
+  }
+
+  const seconds = Math.floor(diffMs / 1000);
+  if (seconds < 60) return 'just now';
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes}m ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours}h ago`;
+  const days = Math.floor(hours / 24);
+  if (days < 30) return `${days}d ago`;
+  return date.toLocaleDateString();
+};
+
+export const formatShortPath = (value: string, maxSegments = 2): string => {
+  if (!value) return '';
+  const sep = value.includes('\\') && !value.includes('/') ? '\\' : '/';
+  const shortened = value.replace(/^\/Users\/[^/]+/, '~').replace(/^\/home\/[^/]+/, '~');
+  const segments = shortened.split(sep).filter(Boolean);
+
+  if (shortened.length <= 36 || segments.length <= maxSegments + 1) {
+    return shortened;
+  }
+
+  const tail = segments.slice(-maxSegments).join(sep);
+  if (shortened.startsWith('~')) {
+    return `~${sep}…${sep}${tail}`;
+  }
+  if (shortened.startsWith(sep)) {
+    return `${sep}…${sep}${tail}`;
+  }
+  return `${segments[0]}${sep}…${sep}${tail}`;
 };

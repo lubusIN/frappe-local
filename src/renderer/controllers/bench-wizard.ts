@@ -14,7 +14,7 @@ export type BenchWizardBuildResult = {
   readonly errors: Record<string, string>;
 };
 
-const BENCH_NAME_PATTERN = /^[a-z0-9][a-z0-9.-]*$/;
+const BENCH_NAME_PATTERN = /^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/;
 
 export const isValidBenchName = (benchName: string): boolean => BENCH_NAME_PATTERN.test(benchName.trim());
 
@@ -31,9 +31,10 @@ export const getBenchWizardStepErrors = (
     } else if (!isValidBenchName(draft.name)) {
       errors.name = 'Bench name can include lowercase letters, numbers, dots, and hyphens only.';
     } else if (context?.existingBenches) {
-      const isDuplicate = context.existingBenches.some(b => b.toLowerCase() === draft.name.toLowerCase());
+      const normalizedName = draft.name.trim().toLowerCase();
+      const isDuplicate = context.existingBenches.some((b) => b.trim().toLowerCase() === normalizedName);
       if (isDuplicate) {
-        errors.name = `A bench named "${draft.name}" already exists. Please choose a unique bench name.`;
+        errors.name = `A bench named "${draft.name.trim()}" already exists. Please choose a unique bench name.`;
       }
     }
 

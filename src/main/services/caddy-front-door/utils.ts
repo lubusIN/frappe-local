@@ -1,3 +1,4 @@
+import { app } from 'electron';
 import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
@@ -14,29 +15,25 @@ import { BAD_GATEWAY_ERROR_PAGE } from '@frappe-local/main/pages/bad-gateway/pag
 
 const logger = createMainLogger('caddy-front-door');
 
-export const CADDY_RUNTIME_DIR = path.join(os.tmpdir(), 'frappe-local-caddy');
+const getPrivateRuntimeBaseDir = (): string => {
+  try {
+    if (typeof app?.getPath === 'function') {
+      return app.getPath('userData');
+    }
+  } catch {
+    // Fallback for bare Node/test environments
+  }
+  return path.join(os.homedir(), '.frappe-local', 'runtime');
+};
+
+export const CADDY_RUNTIME_DIR = path.join(getPrivateRuntimeBaseDir(), 'caddy');
 export const CADDY_CONFIG_PATH = path.join(CADDY_RUNTIME_DIR, 'Caddyfile');
 export const CADDY_PID_PATH = path.join(CADDY_RUNTIME_DIR, 'caddy.pid');
 const CADDY_ADMIN_ADDRESS = 'localhost:29919';
 const CADDY_TRUST_TIMEOUT_MS = 60_000;
 const CADDY_ROOT_WAIT_TIMEOUT_MS = 10_000;
 export const CADDY_HTTP_PORT = 80;
-const getCaddyDataDir = (): string => {
-  if (process.platform === 'win32') {
-    return path.join(
-      process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'),
-      'Caddy'
-    );
-  }
-  if (process.platform === 'darwin') {
-    return path.join(os.homedir(), 'Library', 'Application Support', 'Caddy');
-  }
-  return path.join(
-    process.env.XDG_DATA_HOME || path.join(os.homedir(), '.local', 'share'),
-    'caddy'
-  );
-};
-const CADDY_DATA_DIR = getCaddyDataDir();
+const CADDY_DATA_DIR = path.join(getPrivateRuntimeBaseDir(), 'caddy-data');
 const CADDY_ROOT_CERT_PATH = path.join(
   CADDY_DATA_DIR,
   'pki',
@@ -44,10 +41,7 @@ const CADDY_ROOT_CERT_PATH = path.join(
   'local',
   'root.crt'
 );
-const getCaddyCertificatesLocalDir = (): string => {
-  return path.join(CADDY_DATA_DIR, 'certificates', 'local');
-};
-const CADDY_CERTIFICATES_LOCAL_DIR = getCaddyCertificatesLocalDir();
+const CADDY_CERTIFICATES_LOCAL_DIR = path.join(CADDY_DATA_DIR, 'certificates', 'local');
 const LEGACY_WILDCARD_CERT_DIR = 'wildcard_.localhost';
 
 export type FrontDoorRepositories = {
@@ -150,7 +144,13 @@ export const ensureCaddyRootTrusted = async (): Promise<boolean> => {
   }
 
   if (process.platform === 'darwin') {
-    const rootFingerprint = certificateFingerprint(fs.readFileSync(CADDY_ROOT_CERT_PATH));
+    let rootFingerprint: string;
+    try {
+      rootFingerprint = certificateFingerprint(fs.readFileSync(CADDY_ROOT_CERT_PATH));
+    } catch (err) {
+      logger.warn(`Unable to read or parse Caddy root certificate at ${CADDY_ROOT_CERT_PATH}: ${err}`);
+      return false;
+    }
     if (await isMacRootTrusted(rootFingerprint)) {
       return true;
     }
@@ -353,6 +353,11 @@ export const stopPidFromFile = (): void => {
       return;
     }
 
+    if (!isManagedFrontDoorProcessRunning(pid)) {
+      logger.warn(`Ignoring stale caddy.pid (${pid}): process does not match managed Frappe Local Caddy.`);
+      return;
+    }
+
     try {
       process.kill(pid, 'SIGTERM');
     } catch {
@@ -440,12 +445,23 @@ export const pruneStaleCaddySiteCertificates = (
   }
 };
 
+const SAFE_CADDY_HOST_PATTERN = /^(?=.{1,253}$)(?:localhost|(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)$/i;
+
 export const buildCaddyfile = (
   routes: FrontDoorRoute[] = [],
   options: { includeHttp?: boolean } = {}
 ): string => {
   const includeHttp = options.includeHttp ?? true;
-  const orderedRoutes = routes.length > 0 ? [{ siteHost: 'localhost', benchPort: routes[0]!.benchPort }, ...routes] : [];
+  const validRoutes = routes.filter((route) => {
+    const hostValid = SAFE_CADDY_HOST_PATTERN.test(route.siteHost);
+    const portValid = Number.isInteger(route.benchPort) && route.benchPort >= 1024 && route.benchPort <= 64535;
+    if (!hostValid || !portValid) {
+      logger.warn(`Skipping unsafe Caddy route "${route.siteHost}:${route.benchPort}".`);
+      return false;
+    }
+    return true;
+  });
+  const orderedRoutes = validRoutes.length > 0 ? [{ siteHost: 'localhost', benchPort: validRoutes[0]!.benchPort }, ...validRoutes] : [];
   const uniqueRoutes = new Map<string, FrontDoorRoute>();
 
   for (const route of orderedRoutes) {
@@ -480,10 +496,12 @@ ${proxy}
     })
     .join('\n\n');
   const autoHttpsConfig = includeHttp ? '' : '  auto_https disable_redirects\n';
+  const isolatedStoragePath = JSON.stringify(CADDY_DATA_DIR.replace(/\\/g, '/'));
 
   return `{
   admin ${CADDY_ADMIN_ADDRESS}
   skip_install_trust
+  storage file_system ${isolatedStoragePath}
 ${autoHttpsConfig}  servers {
     protocols h1 h2
   }

@@ -33,11 +33,13 @@ export class SettingsRepository {
   }
 
   async patch(input: UpdateSettingsInput): Promise<Settings | null> {
-    const existing = await this.get();
-    if (!existing) {
-      return null;
-    }
+    return this.adapter.transaction(async (snapshot) => {
+      if (!snapshot.settings) {
+        return { snapshot, result: null };
+      }
 
-    return this.set(input);
+      const merged = SettingsSchema.parse({ ...snapshot.settings, ...input });
+      return { snapshot: { ...snapshot, settings: merged }, result: merged };
+    });
   }
 }

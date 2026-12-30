@@ -8,6 +8,34 @@ import type { SettingsRepository } from '@frappe-local/main/storage/repositories
 
 const updaterLogger = createMainLogger('updater');
 
+const broadcastUpdateEvent = (channel: string, payload?: unknown): void => {
+  BrowserWindow.getAllWindows().forEach((win) => {
+    if (!win.isDestroyed()) {
+      win.webContents.send(channel, payload);
+    }
+  });
+};
+
+const isRemoteVersionNewer = (remoteVersion: string, currentVersion: string): boolean => {
+  if (!remoteVersion || remoteVersion === currentVersion) return false;
+  const parse = (value: string) => {
+    const clean = value.trim().replace(/^v/i, '');
+    const [core, prerelease = ''] = clean.split('-', 2);
+    const nums = (core ?? '').split('.').map((part) => Number.parseInt(part, 10) || 0);
+    return { nums, prerelease };
+  };
+  const remote = parse(remoteVersion);
+  const current = parse(currentVersion);
+  const len = Math.max(remote.nums.length, current.nums.length);
+  for (let i = 0; i < len; i++) {
+    const diff = (remote.nums[i] ?? 0) - (current.nums[i] ?? 0);
+    if (diff !== 0) return diff > 0;
+  }
+  if (!remote.prerelease && current.prerelease) return true;
+  if (remote.prerelease && !current.prerelease) return false;
+  return remote.prerelease.localeCompare(current.prerelease, undefined, { numeric: true }) > 0;
+};
+
 export const configureUpdater = (settings: Settings | null): void => {
   try {
     if (!settings) return;
@@ -20,25 +48,29 @@ export const configureUpdater = (settings: Settings | null): void => {
     if (!settings.autoUpdateEnabled) {
       updaterLogger.info('auto updates are disabled in settings');
       autoUpdater.autoDownload = false;
+      autoUpdater.autoInstallOnAppQuit = false;
     } else {
       autoUpdater.autoDownload = true;
+      autoUpdater.autoInstallOnAppQuit = true;
     }
 
     if (settings.updateChannel === 'stable') {
       autoUpdater.channel = 'latest';
-      autoUpdater.allowPrerelease = true;
+      autoUpdater.allowPrerelease = false;
       autoUpdater.setFeedURL({
         provider: 'github',
         owner: 'lubusIN',
         repo: 'frappe-local',
       });
     } else {
-      autoUpdater.channel = 'dev';
+      // GitHub-provider electron-builder emits latest*.yml even for prerelease versions,
+      // so new dev-channel installs read latest*.yml from the rolling dev release.
+      autoUpdater.channel = 'latest';
       autoUpdater.allowPrerelease = true;
       autoUpdater.setFeedURL({
         provider: 'generic',
         url: 'https://github.com/lubusIN/frappe-local/releases/download/dev',
-        channel: 'dev'
+        channel: 'latest',
       });
     }
 
@@ -82,20 +114,16 @@ export const initializeUpdater = async (settingsRepository: SettingsRepository):
       return;
     }
     updaterLogger.error('AutoUpdater error encountered:', error);
-    BrowserWindow.getAllWindows().forEach((win) => {
-      win.webContents.send(ipcChannels.updateError, message);
-    });
+    broadcastUpdateEvent(ipcChannels.updateError, message);
   });
 
   autoUpdater.on('update-available', (info) => {
     updaterLogger.info(`Update available: ${info.version}`);
-    if (info.version === autoUpdater.currentVersion.version) {
-      updaterLogger.info(`Remote version (${info.version}) matches current version (${autoUpdater.currentVersion.version}), ignoring.`);
+    if (!isRemoteVersionNewer(info.version, autoUpdater.currentVersion.version)) {
+      updaterLogger.info(`Remote version (${info.version}) is not newer than current version (${autoUpdater.currentVersion.version}), ignoring.`);
       return;
     }
-    BrowserWindow.getAllWindows().forEach((win) => {
-      win.webContents.send(ipcChannels.updateAvailable, info.version);
-    });
+    broadcastUpdateEvent(ipcChannels.updateAvailable, info.version);
   });
 
   autoUpdater.on('update-downloaded', (info) => {
@@ -106,40 +134,44 @@ export const initializeUpdater = async (settingsRepository: SettingsRepository):
         squirrelDownloadedUpdate?: boolean;
         nativeUpdater?: {
           once?: (event: string, listener: (err?: unknown) => void) => void;
+          removeListener?: (event: string, listener: (err?: unknown) => void) => void;
         };
       };
 
       if (!macUpdater.squirrelDownloadedUpdate && macUpdater.nativeUpdater?.once) {
         updaterLogger.info('macOS: Waiting for native Squirrel.Mac to verify and unpack update package...');
-        macUpdater.nativeUpdater.once('update-downloaded', () => {
+        let settled = false;
+        const onDownloaded = () => {
+          if (settled) return;
+          settled = true;
+          macUpdater.nativeUpdater?.removeListener?.('error', onError);
           updaterLogger.info(`macOS: Squirrel.Mac verified and unpacked update: ${info.version}`);
-          BrowserWindow.getAllWindows().forEach((win) => {
-            win.webContents.send(ipcChannels.updateDownloaded, info.version);
-          });
-        });
-        macUpdater.nativeUpdater.once('error', (error) => {
+          broadcastUpdateEvent(ipcChannels.updateDownloaded, info.version);
+        };
+        const onError = (error?: unknown) => {
+          if (settled) return;
+          settled = true;
+          macUpdater.nativeUpdater?.removeListener?.('update-downloaded', onDownloaded);
           const message = error instanceof Error ? error.message : String(error ?? 'Squirrel.Mac verification failed');
           updaterLogger.error('macOS: Squirrel.Mac verification/unpack error:', error);
-          BrowserWindow.getAllWindows().forEach((win) => {
-            win.webContents.send(ipcChannels.updateError, `Verification/unpack failed: ${message}`);
-          });
-        });
+          broadcastUpdateEvent(ipcChannels.updateError, `Verification/unpack failed: ${message}`);
+        };
+        macUpdater.nativeUpdater.once('update-downloaded', onDownloaded);
+        macUpdater.nativeUpdater.once('error', onError);
         return;
       }
     }
 
-    BrowserWindow.getAllWindows().forEach((win) => {
-      win.webContents.send(ipcChannels.updateDownloaded, info.version);
-    });
+    broadcastUpdateEvent(ipcChannels.updateDownloaded, info.version);
   });
-
-  autoUpdater.autoInstallOnAppQuit = true;
 
   try {
     const settings = await settingsRepository.get();
     configureUpdater(settings);
 
-    await autoUpdater.checkForUpdatesAndNotify();
+    if (settings?.autoUpdateEnabled) {
+      await autoUpdater.checkForUpdatesAndNotify();
+    }
   } catch (error) {
     if (isGracefulUpdateError(error)) {
       updaterLogger.info('No update metadata found on remote channel.');
@@ -166,13 +198,14 @@ export const triggerManualUpdateCheck = async (): Promise<UpdateCheckResult> => 
     const result = await autoUpdater.checkForUpdates();
     updaterLogger.info('Manual update check result: ' + JSON.stringify(result?.updateInfo));
     
-    const isAvailable = result && result.updateInfo && result.updateInfo.version !== autoUpdater.currentVersion.version;
+    const remoteVersion = result?.updateInfo?.version;
+    const isAvailable = Boolean(remoteVersion && isRemoteVersionNewer(remoteVersion, autoUpdater.currentVersion.version));
 
     return {
       checkedAt: new Date().toISOString(),
       source: 'manual',
       status: isAvailable ? 'update-available' : 'up-to-date',
-      message: isAvailable ? `Update available: ${result.updateInfo.version}` : 'You are on the latest version.',
+      message: isAvailable ? `Update available: ${remoteVersion}` : 'You are on the latest version.',
     };
   } catch (error) {
     if (isGracefulUpdateError(error)) {
@@ -194,27 +227,41 @@ export const triggerManualUpdateCheck = async (): Promise<UpdateCheckResult> => 
   }
 };
 
+let downloadInFlight: Promise<void> | null = null;
+
 export const triggerUpdateDownload = async (): Promise<void> => {
-  updaterLogger.info('Triggering update download via IPC...');
-  BrowserWindow.getAllWindows().forEach((win) => {
-    win.webContents.send(ipcChannels.updateDownloading);
+  if (downloadInFlight) {
+    return downloadInFlight;
+  }
+
+  downloadInFlight = (async () => {
+    updaterLogger.info('Triggering update download via IPC...');
+    broadcastUpdateEvent(ipcChannels.updateDownloading);
+    if (!app.isPackaged) {
+      updaterLogger.info('Dev mode: Simulating update download...');
+      setTimeout(() => {
+        broadcastUpdateEvent(ipcChannels.updateDownloaded, autoUpdater.currentVersion.version);
+      }, 1500);
+      return;
+    }
+    try {
+      await autoUpdater.downloadUpdate();
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : 'Failed to download update package.';
+      updaterLogger.error('Update download failed:', error);
+      broadcastUpdateEvent(ipcChannels.updateError, detail);
+      throw new Error('Failed to download update package (broken link or missing file).');
+    }
+  })().finally(() => {
+    downloadInFlight = null;
   });
-  if (!app.isPackaged) {
-    updaterLogger.info('Dev mode: Simulating update download...');
-    setTimeout(() => {
-      BrowserWindow.getAllWindows().forEach((win) => {
-        win.webContents.send(ipcChannels.updateDownloaded, autoUpdater.currentVersion.version);
-      });
-    }, 1500);
-    return;
-  }
-  try {
-    await autoUpdater.downloadUpdate();
-  } catch (error) {
-    updaterLogger.error('Update download failed:', error);
-    throw new Error('Failed to download update package (broken link or missing file).');
-  }
+
+  return downloadInFlight;
 };
+
+let installingUpdate = false;
+
+export const isUpdateInstallInProgress = (): boolean => installingUpdate;
 
 export const triggerUpdateInstall = async (): Promise<void> => {
   updaterLogger.info('Triggering update installation via IPC...');
@@ -233,6 +280,7 @@ export const triggerUpdateInstall = async (): Promise<void> => {
 
     if (macUpdater.squirrelDownloadedUpdate && macUpdater.nativeUpdater?.quitAndInstall) {
       updaterLogger.info('macOS: Squirrel.Mac update ready, invoking native quitAndInstall...');
+      installingUpdate = true;
       macUpdater.nativeUpdater.quitAndInstall();
       return;
     } else if (!macUpdater.squirrelDownloadedUpdate) {
@@ -241,5 +289,6 @@ export const triggerUpdateInstall = async (): Promise<void> => {
     }
   }
 
+  installingUpdate = true;
   autoUpdater.quitAndInstall(false, true);
 };

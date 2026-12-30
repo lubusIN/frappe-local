@@ -1,6 +1,15 @@
 <template>
   <div class="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-surface-base text-ink-gray-9">
-    <PageHeaderBase class="z-10 flex h-12 border-b border-outline-gray-1 bg-surface-base shrink-0 [-webkit-app-region:drag]">
+    <PageHeaderBase
+      v-if="isEmptyState"
+      class="z-10 flex h-12 shrink-0 items-center border-b border-outline-gray-1 bg-surface-base px-4 [-webkit-app-region:drag]"
+    >
+      <PageHeaderTitle title="Benches" />
+    </PageHeaderBase>
+    <PageHeaderBase
+      v-else
+      class="z-10 flex h-12 border-b border-outline-gray-1 bg-surface-base shrink-0 [-webkit-app-region:drag]"
+    >
       <!-- List half -->
       <div
         v-show="showList"
@@ -37,15 +46,20 @@
           <Badge
             v-if="selectedBench"
             variant="subtle"
+            size="md"
             :theme="getStatusTheme(selectedBench)"
-            class="shrink-0 flex items-center gap-1.5 !text-xs"
+            class="shrink-0"
           >
-            <span>{{ formatStatusLabel(selectedBench) }}</span>
-            <Spinner
+            <template
               v-if="isResourceBusy(selectedBench.id)"
-              size="xs"
-              class="text-current"
-            />
+              #prefix
+            >
+              <i
+                class="lucide-loader-circle size-3 animate-spin"
+                aria-hidden="true"
+              />
+            </template>
+            {{ formatStatusLabel(selectedBench) }}
           </Badge>
         </div>
 
@@ -79,8 +93,17 @@
       </div>
     </PageHeaderBase>
 
+    <!-- EMPTY STATE -->
+    <NoBenchesEmptyState
+      v-if="isEmptyState"
+      @create="showCreateBenchModal = true"
+    />
+
     <!-- PANE CONTAINER BELOW HEADER -->
-    <div class="flex min-h-0 flex-1 w-full overflow-hidden">
+    <div
+      v-else
+      class="flex min-h-0 flex-1 w-full overflow-hidden"
+    >
       <!-- Bench list pane (Master) -->
       <BenchListPane
         v-show="showList"
@@ -105,14 +128,19 @@
 
         <template v-else>
           <Tabs
-            :tabs="[{ label: 'Overview', value: 'Overview' }, { label: 'Apps', value: 'Apps' }]"
+            :model-value="activeTab"
+            :tabs="benchTabs"
             class="flex-1 min-h-0"
+            @update:model-value="activeTab = String($event)"
           >
             <template #tab-panel="{ tab }">
               <BenchOverviewTab
-                v-if="tab.label === 'Overview'"
+                v-if="tab.value === 'Overview'"
                 :bench="selectedBench"
                 :health="health"
+                :sites="selectedBenchSites"
+                :tasks="selectedBenchTasks"
+                :update-count="selectedBenchUpdateCount"
                 :updating="updating"
                 :deleting="deleting"
                 :opening-folder="openingFolder"
@@ -127,41 +155,48 @@
                 @open-shell="onOpenBenchShell(selectedBench.id)"
                 @open-editor="openInEditor(selectedBench.id, $event)"
                 @remove-app="onRequestRemoveBenchApp"
+                @add-site="showCreateSiteModal = true"
+                @select-site="onInspectSite"
+                @open-site="ipc.openSiteExternal($event)"
+                @review-updates="showUpdateAppsDialog = true"
+                @manage-apps="activeTab = 'Apps'"
               />
 
               <BenchAppsTab
-                v-else-if="tab.label === 'Apps'"
+                v-else-if="tab.value === 'Apps'"
                 :bench="selectedBench"
-                :warning-message="benchAppsWarningMessage"
                 :can-mutate="canMutateApps"
                 :updating="updating"
                 :pending-remove-id="pendingRemoveBenchAppId"
                 @add-app="onAddBenchApp"
                 @remove-app="onRequestRemoveBenchApp"
               />
+
+              <ScrollArea
+                v-else-if="tab.value === 'Activity'"
+                class="h-full"
+              >
+                <div class="mx-auto w-full max-w-4xl px-6 py-5">
+                  <ActivityList
+                    :tasks="selectedBenchTasks"
+                    empty-description="Background tasks for this bench (starting, building, updating, or managing apps) will appear here."
+                    @select-task="selectedTaskId = $event"
+                  />
+                </div>
+              </ScrollArea>
             </template>
           </Tabs>
 
           <!-- Footer Actions Bar -->
           <footer class="flex shrink-0 items-center justify-between gap-2 border-t border-outline-gray-1 px-5 py-3 bg-surface-base">
-            <div class="flex items-center gap-2">
-              <Button
-                variant="subtle"
-                size="sm"
-                :icon-left="'lucide-app-window'"
-                @click="onManageBenchSites(selectedBench.id)"
-              >
-                Go to Sites ({{ getBenchSiteCount(selectedBench.id) }})
-              </Button>
-              <Button
-                variant="subtle"
-                size="sm"
-                :icon-left="'lucide-plus'"
-                @click="showCreateSiteModal = true"
-              >
-                Add Site
-              </Button>
-            </div>
+            <Button
+              variant="subtle"
+              size="sm"
+              :icon-left="'lucide-app-window'"
+              @click="onManageBenchSites(selectedBench.id)"
+            >
+              Go to Sites ({{ getBenchSiteCount(selectedBench.id) }})
+            </Button>
           </footer>
         </template>
       </section>
@@ -246,18 +281,20 @@
 </template>
 
 <script setup lang="ts">
-import { Badge, Button, Dialog, Dropdown, PageHeaderBase, PageHeaderTitle, Tabs, Spinner, toast } from 'frappe-ui';
+import { Badge, Button, Dialog, Dropdown, PageHeaderBase, PageHeaderTitle, ScrollArea, Tabs, toast } from 'frappe-ui';
 import { computed, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { toastTask } from '@frappe-local/renderer/composables/ui/toastTask';
 import ConfirmationDialog from '@frappe-local/renderer/components/dialogs/ConfirmationDialog.vue';
 import UpdateAppsDialog from '@frappe-local/renderer/components/dialogs/UpdateAppsDialog.vue';
 import BenchListPane from '@frappe-local/renderer/components/benches/BenchListPane.vue';
+import NoBenchesEmptyState from '@frappe-local/renderer/components/benches/NoBenchesEmptyState.vue';
 import BenchOverviewTab from '@frappe-local/renderer/components/benches/BenchOverviewTab.vue';
 import BenchAppsTab from '@frappe-local/renderer/components/benches/BenchAppsTab.vue';
-import { useConfirmAction, usePersistedSelection, trackSiteCreationToast } from '@frappe-local/renderer/composables/ui';
+import ActivityList from '@frappe-local/renderer/components/ui/ActivityList.vue';
+import { useConfirmAction, usePersistedBoolean, usePersistedSelection, trackSiteCreationToast } from '@frappe-local/renderer/composables/ui';
 import { useIpc, useProgressCenter, useResourceTaskState, runAndWaitForTask, useEditorStatus, useDiagnostics } from '@frappe-local/renderer/composables/system';
-import { useAppCatalog, useBenches, useSites } from '@frappe-local/renderer/composables/data';
+import { findAppDependents, useAppCatalog, useBenches, useSites } from '@frappe-local/renderer/composables/data';
 import { countBenchUpdates, type AppUpdateSourceInfo } from '@frappe-local/renderer/utils/catalog/app-updates';
 import { useAppHealth } from '@frappe-local/renderer/composables/system/useAppHealth';
 import BenchWizardDialog from '@frappe-local/renderer/components/dialogs/BenchWizardDialog.vue';
@@ -288,6 +325,8 @@ const {
   openInEditor,
   refresh,
 } = useBenches();
+
+const isEmptyState = computed(() => !loading.value && !error.value && benches.value.length === 0);
 
 const { sites, refresh: refreshSites } = useSites();
 
@@ -343,10 +382,11 @@ const pendingRemoveBenchAppName = ref('');
 
 const usageDialogOpen = ref(false);
 const usageAppTitle = ref('');
-const usageData = ref({ benches: [] as string[], sites: [] as string[] });
+const usageData = ref<{ benches: string[]; sites: string[]; apps?: string[] }>({ benches: [], sites: [], apps: [] });
 
 const selectedBenchId = usePersistedSelection('frappeLocal:selectedBenchId');
-const showList = ref(true);
+const showList = usePersistedBoolean('frappeLocal:benchesShowList', true);
+const activeTab = usePersistedSelection('frappeLocal:benchesActiveTab');
 
 const selectBench = (id: string) => {
   selectedBenchId.value = id;
@@ -370,11 +410,23 @@ watch(
   { immediate: true }
 );
 
+const lastHandledCreatedBenchId = ref<string | null>(null);
+
 watch(
-  () => route.query.benchId,
-  (benchId) => {
+  () => [route.query.benchId, route.query.created, route.query.benchName, benches.value.length] as const,
+  ([benchId, created, benchName]) => {
     if (typeof benchId === 'string' && benchId && benches.value.some((b) => b.id === benchId)) {
       selectedBenchId.value = benchId;
+    }
+
+    if (created === '1' && typeof benchId === 'string' && benchId && lastHandledCreatedBenchId.value !== benchId) {
+      lastHandledCreatedBenchId.value = benchId;
+      const resolvedName = benches.value.find((b) => b.id === benchId)?.name
+        || (typeof benchName === 'string' && benchName ? benchName : benchId);
+      void router.replace({ path: '/benches', query: { benchId } });
+      queueMicrotask(() => {
+        void onBenchCreated({ id: benchId, name: resolvedName });
+      });
     }
   },
   { immediate: true }
@@ -382,15 +434,11 @@ watch(
 
 const selectedBenchForApps = computed(() => selectedBench.value);
 
-const benchAppsWarningMessage = computed(() => {
+const canMutateApps = computed(() => {
   const bench = selectedBenchForApps.value;
-  if (!bench) return null;
-  if (bench.status !== 'running') return 'Start the bench before managing apps.';
-  if (isResourceBusy(bench.id)) return 'App orchestration is currently in progress. Please wait.';
-  return null;
+  if (!bench) return false;
+  return bench.status === 'running' && !isResourceBusy(bench.id);
 });
-
-const canMutateApps = computed(() => benchAppsWarningMessage.value === null);
 
 const normalizeSelection = (selectedIds: readonly string[]): string[] =>
   Array.from(new Set(selectedIds.map((id) => id.trim()).filter(Boolean)));
@@ -499,10 +547,11 @@ const onRequestRemoveBenchApp = async (appId: string) => {
   if (info.title && !identifiers.includes(info.title)) identifiers.push(info.title);
 
   try {
+    const dependentApps = findAppDependents(appId, bench.apps || [], getAppInfo);
     const usage = await checkAppUsage(bench.id, identifiers);
-    if (usage.inUse) {
+    if (usage.inUse || dependentApps.length > 0) {
       usageAppTitle.value = appTitle;
-      usageData.value = { benches: usage.benches, sites: usage.sites };
+      usageData.value = { benches: usage.benches, sites: usage.sites, apps: dependentApps };
       usageDialogOpen.value = true;
       return;
     }
@@ -541,10 +590,13 @@ const onConfirmRemoveBenchApp = async () => {
   const appTitle = pendingRemoveBenchAppName.value || appId;
 
   removeAppConfirmOpen.value = false;
+  pendingRemoveBenchAppId.value = null;
+  pendingRemoveBenchAppName.value = '';
 
   const info = getAppInfo(appId);
+  const identifiers = new Set([appId, info.id, info.name, info.title].filter((v): v is string => Boolean(v)));
 
-  const nextApps = bench.apps.filter((existingAppId) => existingAppId !== appId && existingAppId !== info.id && existingAppId !== info.name);
+  const nextApps = bench.apps.filter((existingAppId) => !identifiers.has(existingAppId));
 
   const promise = runAndWaitForTask(
     () => queueBenchAppsUpdate(nextApps),
@@ -592,6 +644,28 @@ const selectedBenchUpdateCount = computed(() => {
   if (!bench) return 0;
   return countBenchUpdates(bench, (appId) => getAppInfo(appId) as AppUpdateSourceInfo);
 });
+
+const selectedBenchSites = computed(() => {
+  const bench = selectedBench.value;
+  if (!bench) return [];
+  return sites.value.filter((s) => s.benchId === bench.id);
+});
+
+const selectedBenchTasks = computed(() => {
+  const bench = selectedBench.value;
+  if (!bench) return [];
+  return (tasks.value || []).filter((t) => t.resource === 'bench' && t.resourceId === bench.id);
+});
+
+const benchTabs = [
+  { label: 'Overview', value: 'Overview' },
+  { label: 'Apps', value: 'Apps' },
+  { label: 'Activity', value: 'Activity' },
+];
+
+const onInspectSite = (siteId: string) => {
+  router.push({ name: 'sites', query: { siteId } });
+};
 
 const showUpdateAppsDialog = ref(false);
 
@@ -770,11 +844,12 @@ const onOpenBenchFolder = async (id: string) => {
   await openFolder(id);
 };
 
-const onBenchCreated = async (bench: BenchListItem) => {
+const onBenchCreated = async (bench: Pick<BenchListItem, 'id' | 'name'>) => {
+  selectedBenchId.value = bench.id;
   const benchStartTime = Date.now();
   void refresh(true);
   
-  const benchPromise = runAndWaitForTask(() => Promise.resolve(), 'bench', bench.id, /^Create bench/i).then(() => refresh(true));
+  const benchPromise = runAndWaitForTask(() => Promise.resolve(), 'bench', bench.id, /^Create bench/i, { startTime: benchStartTime }).then(() => refresh(true));
   
   const benchToast = toastTask(benchPromise, {
     loading: `Creating bench ${bench.name}...`,
@@ -793,9 +868,6 @@ const onBenchCreated = async (bench: BenchListItem) => {
     await refreshSites(true);
     const initialSite = sites.value.find(s => s.benchId === bench.id && s.status === 'queued');
     if (initialSite) {
-      // Switch task log view to the site creation task automatically
-      selectedTaskId.value = getLatestRelevantSiteTaskId(initialSite.id);
-      
       const sitePromise = runAndWaitForTask(() => Promise.resolve(), 'site', initialSite.id, /^Create Site/i, { startTime: benchStartTime }).then(() => refreshSites(true));
       
       toastTask(sitePromise, {

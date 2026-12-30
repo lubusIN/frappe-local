@@ -117,7 +117,7 @@ export const registerSitesIpc = (
     if (!existing) {
       return null;
     }
-    if (existing.status === 'queued' && payload.status) {
+    if (existing.status === 'queued') {
       return toSiteListItem(existing);
     }
 
@@ -150,6 +150,9 @@ export const registerSitesIpc = (
     if (requestedApps) {
       if (existing.status !== 'ready' && existing.status !== 'failure') {
         throw new Error('Site must be ready or in failure state before activating apps.');
+      }
+      if (bench.status !== 'running') {
+        throw new Error(`Bench "${bench.name}" is not running. Please start the bench before updating its sites.`);
       }
 
       const appsToInstall = requestedApps.filter((app) => !existing.apps.includes(app));
@@ -304,7 +307,7 @@ export const registerSitesIpc = (
     }
   });
 
-  ipcMainLike.handle(ipcChannels.sitesOpenExternal, async (_event: unknown, id: unknown) => {
+  ipcMainLike.handle(ipcChannels.sitesOpenExternal, async (_event: unknown, id: unknown, pathname?: unknown) => {
     if (typeof id !== 'string') {
       return false;
     }
@@ -315,17 +318,20 @@ export const registerSitesIpc = (
       return false;
     }
 
+    const rawPath = typeof pathname === 'string' ? pathname.trim() : '';
+    const suffix = rawPath ? (rawPath.startsWith('/') ? rawPath : `/${rawPath}`) : '';
+
     const preferredHost = normalizeSiteHost(site.name);
     const frontDoorAvailable = operations.isFrontDoorAvailable?.() ?? false;
     if (frontDoorAvailable) {
       const protocol = operations.isFrontDoorSecure?.() ? 'https' : 'http';
-      return operations.openExternal(`${protocol}://${preferredHost}`);
+      return operations.openExternal(`${protocol}://${preferredHost}${suffix}`);
     }
 
     const benches = await repositories.benches.findAll();
     const bench = benches.find((entry) => entry.id === site.benchId);
     const fallbackPort = bench ? resolveBenchHttpPort(bench, DEFAULT_HTTP_PORT) : DEFAULT_HTTP_PORT;
-    const url = `http://${preferredHost}:${fallbackPort}`;
+    const url = `http://${preferredHost}:${fallbackPort}${suffix}`;
     const opened = await operations.openExternal(url);
     if (opened) {
       // open-external is not a valid SiteLifecycleOperation, ignoring track

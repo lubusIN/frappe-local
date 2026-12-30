@@ -43,7 +43,7 @@
           variant="subtle"
           @click="$emit('cancel')"
         >
-          Cancel
+          {{ cancelLabel }}
         </Button>
         <Button
           ref="confirmButtonRef"
@@ -70,11 +70,13 @@ const props = withDefaults(
     title: string;
     message: string;
     confirmLabel?: string;
+    cancelLabel?: string;
     confirmationPhrase?: string | null;
     typedValue?: string;
   }>(),
   {
     confirmLabel: 'Confirm',
+    cancelLabel: 'Cancel',
     confirmationPhrase: null,
     typedValue: '',
   }

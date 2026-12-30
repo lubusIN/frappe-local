@@ -18,17 +18,24 @@ export class CustomAppsRepository {
 
   async create(input: CreateCustomAppInput): Promise<CustomAppItem> {
     const now = new Date().toISOString();
+    const id = input.id ?? randomUUID();
     const app: CustomAppItem = {
-      id: input.id || randomUUID(),
       ...input,
+      id,
       timestamps: { createdAt: now, updatedAt: now },
     };
     const record = mapCustomAppDomainToRecord(app);
 
-    await this.adapter.transaction(async (snapshot) => ({
-      snapshot: { ...snapshot, customApps: [...(snapshot.customApps || []), record] },
-      result: undefined,
-    }));
+    await this.adapter.transaction(async (snapshot) => {
+      const existing = snapshot.customApps || [];
+      if (existing.some((entry) => entry.id === id)) {
+        throw new Error(`Custom app with id "${id}" already exists.`);
+      }
+      return {
+        snapshot: { ...snapshot, customApps: [...existing, record] },
+        result: undefined,
+      };
+    });
 
     return app;
   }

@@ -9,6 +9,7 @@
     "src/renderer/**/*.d.ts",
     "src/renderer/**/*.ts",
     "src/renderer/**/*.vue",
-    "src/shared/**/*.ts"
+    "src/shared/**/*.ts",
+    "tests/renderer/**/*.ts"
   ]
 }

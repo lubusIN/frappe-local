@@ -16,7 +16,6 @@ import { normalizeSiteHost } from '@frappe-local/shared/utils/site-hostname';
 const mainLogger = createMainLogger('ipc');
 
 import fs from 'node:fs';
-import path from 'node:path';
 import { dialog } from 'electron';
 import { CreateBenchInputSchema, UpdateBenchInputSchema, type Bench } from '@frappe-local/shared/domain';
 
@@ -59,6 +58,12 @@ const toBenchListItem = (
   createdAt: bench.timestamps.createdAt,
   updatedAt: bench.timestamps.updatedAt,
 });
+
+const sameAppSet = (left: readonly string[], right: readonly string[]): boolean => {
+  if (left.length !== right.length) return false;
+  const rightSet = new Set(right);
+  return left.every((app) => rightSet.has(app));
+};
 
 export const registerBenchesIpc = (
   ipcMainLike: IpcMainLike,
@@ -148,14 +153,13 @@ export const registerBenchesIpc = (
       return null;
     }
 
-    const rawInput = input as BenchUpdateInput;
+    const rawInput = (input && typeof input === 'object' ? input : {}) as BenchUpdateInput;
     const payload = UpdateBenchInputSchema.parse({
       ...rawInput,
       ...(typeof rawInput.path === 'string' ? { path: resolveUserPath(rawInput.path) } : {}),
     });
 
-    const benches = await repositories.benches.findAll();
-    const existing = benches.find(b => b.id === id);
+    const existing = await repositories.benches.findById(id);
     if (!existing) {
       return null;
     }
@@ -163,7 +167,7 @@ export const registerBenchesIpc = (
     const requestedApps = Array.isArray(payload.apps)
       ? Array.from(new Set(['frappe', ...payload.apps]))
       : undefined;
-    const appsChanged = Array.isArray(requestedApps) && requestedApps.join('\u0000') !== existing.apps.join('\u0000');
+    const appsChanged = Array.isArray(requestedApps) && !sameAppSet(requestedApps, existing.apps);
     const deferAppsPersistence = appsChanged && existing.status === 'running' && !payload.status;
 
     const { status: targetStatus, apps: _ignoredApps, ...otherUpdates } = payload;
@@ -185,7 +189,7 @@ export const registerBenchesIpc = (
 
     operations.trackBenchOperation?.(updated.id, 'update');
 
-    if (targetStatus && (targetStatus !== existing.status || targetStatus === 'running')) {
+    if (targetStatus && (targetStatus === 'running' || targetStatus === 'stopped') && (targetStatus !== existing.status || targetStatus === 'running')) {
       const status = targetStatus;
       // Do not allow conflicting lifecycle requests while transition is already queued.
       if (existing.status === 'queued') {
@@ -220,8 +224,9 @@ export const registerBenchesIpc = (
     }
 
     if (appsChanged && existing.status === 'running' && !targetStatus) {
-      const requestedApps = (input as BenchUpdateInput).apps;
-      const overwriteApps = (input as BenchUpdateInput).overwriteApps;
+      const overwriteApps = Array.isArray(rawInput.overwriteApps)
+        ? rawInput.overwriteApps.filter((app): app is string => typeof app === 'string' && Boolean(app.trim()))
+        : undefined;
       const settings = await getCurrentSettings(repositories.settings);
       orchestrateBenchAppChanges(
         updated,
@@ -348,24 +353,10 @@ export const registerBenchesIpc = (
     }
 
     try {
-      const { ensureBenchDevcontainer } = await import('@frappe-local/main/services/bench-orchestration');
-      const { createDevContainerFolderUri, execPromise, getBinaryPath, resolveEditorCommand } = await import('@frappe-local/main/utils');
-      const { getRuntimeEnv } = await import('@frappe-local/main/services/runtime-service');
-      const { getComposeProjectName } = await import('@frappe-local/main/utils/podman');
-      const runtimeEnv: Record<string, string | undefined> = await getRuntimeEnv().catch(() => ({} as Record<string, string | undefined>));
-      await ensureBenchDevcontainer(bench.path, { log: () => {} }, 'open-editor', runtimeEnv, bench.id);
-      const uri = createDevContainerFolderUri(bench.path, '/workspace');
-      const devcontainerBinDir = path.join(bench.path, '.devcontainer', 'bin');
-      const podmanBinDir = path.dirname(getBinaryPath('podman'));
-      const { command: codeCmd, env: editorEnv } = resolveEditorCommand('code');
-      const combinedPath = `${devcontainerBinDir}${path.delimiter}${podmanBinDir}${path.delimiter}${editorEnv.PATH || process.env.PATH || ''}`;
-      const composeProjectName = getComposeProjectName(bench.id);
-      const execEnv = { ...process.env, ...runtimeEnv, CONTAINER_HOST: runtimeEnv['DOCKER_HOST'] || process.env['DOCKER_HOST'] || process.env['CONTAINER_HOST'] || '', COMPOSE_PROJECT_NAME: composeProjectName, PATH: combinedPath };
-      const result = await execPromise(codeCmd, ['--folder-uri', uri], bench.path, undefined, execEnv);
-      if (result.code !== 0) {
-        throw new Error(result.stderr || result.stdout || `VS Code exited with code ${result.code}`);
-      }
-      if (bench.id) operations.trackBenchOperation?.(bench.id, 'open-folder');
+      const { openInDevContainer } = await import('./devcontainer');
+      await openInDevContainer(bench, '/workspace', () => {
+        if (bench.id) operations.trackBenchOperation?.(bench.id, 'open-folder');
+      });
       return true;
     } catch (error) {
       mainLogger.error(`Failed to open Dev Container for bench ${bench.name}:`, error);

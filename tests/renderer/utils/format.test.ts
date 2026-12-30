@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatStatus, formatTime, statusTheme } from '../../../src/renderer/utils/format';
+import { formatShortPath, formatStatus, formatTime, statusTheme } from '../../../src/renderer/utils/format';
 
 describe('format UI utils', () => {
   describe('statusTheme', () => {
@@ -57,6 +57,29 @@ describe('format UI utils', () => {
     it('formats date values to locale string', () => {
       const date = new Date('2026-01-01T12:00:00.000Z');
       expect(formatTime(date)).toBe(date.toLocaleString());
+    });
+  });
+
+  describe('formatShortPath', () => {
+    it('shortens home directory prefix and keeps short paths intact', () => {
+      expect(formatShortPath('/Users/alice/frappe/my-bench')).toBe('~/frappe/my-bench');
+      expect(formatShortPath('/home/alice/my-bench')).toBe('~/my-bench');
+      expect(formatShortPath('')).toBe('');
+    });
+
+    it('middle-truncates long macOS/Linux paths while keeping tail segments', () => {
+      expect(
+        formatShortPath('/Users/alice/Library/Application Support/Frappe Local/benches/my-bench')
+      ).toBe('~/…/benches/my-bench');
+      expect(
+        formatShortPath('/opt/very/long/nested/directory/structure/sites/acme.localhost')
+      ).toBe('/…/sites/acme.localhost');
+    });
+
+    it('middle-truncates long Windows paths while keeping drive prefix', () => {
+      expect(
+        formatShortPath('C:\\Users\\alice\\AppData\\Roaming\\Frappe Local\\benches\\my-bench')
+      ).toBe('C:\\…\\benches\\my-bench');
     });
   });
 });

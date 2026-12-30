@@ -308,9 +308,9 @@ export type RendererBridge = {
   readonly listSiteLogs: (id: string) => Promise<LifecycleLogItem[]>;
   readonly openSiteFolder: (id: string) => Promise<boolean>;
   readonly openSiteShell: (id: string) => Promise<boolean>;
-  readonly openSiteExternal: (id: string) => Promise<boolean>;
+  readonly openSiteExternal: (id: string, pathname?: string) => Promise<boolean>;
   readonly getSettings: () => Promise<SettingsItem | null>;
-  readonly setSettings: (settings: SettingsItem) => Promise<SettingsItem>;
+  readonly setSettings: (settings: Partial<SettingsItem>) => Promise<SettingsItem>;
   readonly getSystemResources: () => Promise<SystemResources>;
 
   readonly subscribeTaskRunnerEvents: () => Promise<boolean>;
@@ -319,7 +319,7 @@ export type RendererBridge = {
   readonly cancelTask: (taskId: string) => Promise<boolean>;
   readonly onTaskRunnerProgress: (listener: (event: TaskProgressEvent) => void) => () => void;
   readonly pathExists: (path: string) => Promise<boolean>;
-  readonly openExternal: (url: string) => Promise<void>;
+  readonly openExternal: (url: string) => Promise<boolean>;
   readonly checkGithubRepoVisibility: (url: string) => Promise<boolean>;
   readonly getAvailableTerminals: () => Promise<AvailableTerminal[]>;
   readonly checkEditorInstalled: (commandName?: string) => Promise<boolean>;

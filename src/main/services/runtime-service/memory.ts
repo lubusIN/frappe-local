@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import os from 'node:os';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -20,6 +21,9 @@ export const configureWslConfigPathProvider = (provider: () => string): void => 
 };
 
 export const normalizePodmanMemoryMb = (memoryMb: number): number => {
+  if (!Number.isFinite(memoryMb)) {
+    return MIN_PODMAN_MEMORY_MB;
+  }
   const systemMemoryMb = Math.floor(os.totalmem() / (1024 * 1024));
   return Math.min(
     Math.max(Math.round(memoryMb), MIN_PODMAN_MEMORY_MB),
@@ -78,14 +82,13 @@ export const writeWslMemoryConfig = (memoryMb: number): boolean => {
     return false;
   }
 
-  const temporaryPath = `${configPath}.${process.pid}.tmp`;
+  fs.mkdirSync(path.dirname(configPath), { recursive: true });
+  const temporaryPath = `${configPath}.${process.pid}.${randomUUID()}.tmp`;
   try {
     fs.writeFileSync(temporaryPath, updated, 'utf8');
     fs.renameSync(temporaryPath, configPath);
   } finally {
-    if (fs.existsSync(temporaryPath)) {
-      fs.rmSync(temporaryPath, { force: true });
-    }
+    fs.rmSync(temporaryPath, { force: true });
   }
   return true;
 };

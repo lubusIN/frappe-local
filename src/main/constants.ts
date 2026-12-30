@@ -3,7 +3,7 @@
  */
 
 /**
- * Database credentials for bench operations
+ * Database credentials for local-container bench operations only.
  * These are the default credentials used in the generated docker-compose template.
  */
 export const DATABASE_CREDENTIALS = {
@@ -11,13 +11,6 @@ export const DATABASE_CREDENTIALS = {
   ADMIN_PASSWORD: 'admin',
   DB_ROOT_USERNAME: 'root',
   DB_HOST: 'db',
-} as const;
-
-/**
- * Docker service names used in the generated bench docker-compose template.
- */
-export const DOCKER_SERVICES = {
-  FRAPPE: 'frappe', // Main frappe service for running bench commands and processes
 } as const;
 
 /**

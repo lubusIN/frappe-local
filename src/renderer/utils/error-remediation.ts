@@ -47,7 +47,7 @@ export const buildErrorRemediationNotice = (
         ],
         actions: [
           { id: 'retry', label: 'Re-check runtime' },
-          { id: 'settings', label: 'Open Settings', to: '/settings' },
+          { id: 'settings', label: 'Open Settings' },
         ],
       };
     }
@@ -60,7 +60,7 @@ export const buildErrorRemediationNotice = (
       ],
       actions: [
         { id: 'retry', label: 'Re-check runtime' },
-        { id: 'settings', label: 'Open Settings', to: '/settings' },
+        { id: 'settings', label: 'Open Settings' },
       ],
     };
   }

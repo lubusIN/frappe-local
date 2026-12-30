@@ -8,7 +8,7 @@
     :errors="wizardErrors"
     :creating="creating"
     :loading="loading"
-    submit-label="Create bench"
+    submit-label="Create"
     @update:open="$emit('update:open', $event)"
     @close="onCloseBenchWizard"
     @next="onNextStep"

@@ -45,13 +45,18 @@ export const orchestrateBenchCreation = (
 
   let attemptedCreateAppInstalls: string[] = [];
   let runtimeReadyForCleanup = false;
+  let cleanupCompleted = false;
 
   const cleanupFailedBenchCreate = async (context: TaskExecutionContext) => {
+    if (cleanupCompleted) return;
+    cleanupCompleted = true;
+    const appsToCleanup = [...attemptedCreateAppInstalls];
+    attemptedCreateAppInstalls = [];
     try {
-      context.startStep('cleanup', 'Cleaning up partial bench resources');
+      context.startStep('cleanup', 'Clean up');
 
-      if (attemptedCreateAppInstalls.length > 0) {
-        await cleanupBenchAppArtifacts(bench.path, attemptedCreateAppInstalls, context, 'cleanup');
+      if (appsToCleanup.length > 0) {
+        await cleanupBenchAppArtifacts(bench.path, appsToCleanup, context, 'cleanup');
       }
 
       if (runtimeReadyForCleanup) {
@@ -103,7 +108,7 @@ export const orchestrateBenchCreation = (
         await benchesRepo.update(bench.id, { status: 'queued' });
 
         failingStepId = 'runtime';
-        context.startStep('runtime', `Checking podman status`);
+        context.startStep('runtime', 'Check runtime');
         const isRuntimeReady = await ensureRuntimeRunning((msg) => context.log('info', msg, 'runtime'));
         if (!isRuntimeReady) {
           throw new Error(
@@ -116,7 +121,7 @@ export const orchestrateBenchCreation = (
 
         // The host directory stores compose/devcontainer metadata. Bench itself is
         // initialized in the mounted workspace (a named volume on Windows).
-        context.startStep('init', `Initializing bench directory at ${bench.path}`);
+        context.startStep('init', 'Initialize directory');
         if (!fs.existsSync(bench.path)) {
           context.log('info', `Creating directory: ${bench.path}`, 'init');
           fs.mkdirSync(bench.path, { recursive: true });
@@ -125,7 +130,7 @@ export const orchestrateBenchCreation = (
         }
         context.completeStep('init', 'Bench directory initialized');
 
-        context.startStep('env', 'Generating docker-compose configuration');
+        context.startStep('env', 'Generate compose config');
         const benchWithPort = await resolveAndPersistBenchPort(bench, benchesRepo, context, true);
         const localVolumes = await getLocalAppVolumes(bench.apps ?? [], customAppsRepo);
         context.log('info', `Configuring HTTP port: ${benchWithPort.httpPort ?? DEFAULT_HTTP_PORT}`, 'env');
@@ -142,12 +147,15 @@ export const orchestrateBenchCreation = (
         const commonArgs = benchComposeArgs(projectName, composePath);
         const runtimeEnv = await getRuntimeEnv();
 
-        context.startStep('pull', 'Pulling images');
+        context.startStep('pull', 'Pull images');
         failingStepId = 'pull';
-        await execPromise(command, [...commonArgs, 'pull'], bench.path, (out) => context.log('info', out, 'pull'), runtimeEnv, { idleTimeout: IDLE_TIMEOUT_MS, maxTimeout: MAX_WALL_CLOCK_MS });
+        const pullResult = await execPromise(command, [...commonArgs, 'pull'], bench.path, (out) => context.log('info', out, 'pull'), runtimeEnv, { idleTimeout: IDLE_TIMEOUT_MS, maxTimeout: MAX_WALL_CLOCK_MS });
+        if (pullResult.code !== 0) {
+          throw new Error(`docker-compose pull failed with code ${pullResult.code}: ${(pullResult.stderr || pullResult.stdout).trim()}`);
+        }
         context.completeStep('pull', 'Images pulled');
 
-        context.startStep('start', 'Starting bench containers');
+        context.startStep('start', 'Start containers');
         failingStepId = 'start';
         const upArgs = [...commonArgs, 'up', '-d', '--remove-orphans'];
         const { code, stderr, stdout } = await execPromise(
@@ -169,7 +177,7 @@ export const orchestrateBenchCreation = (
 
         context.completeStep('start', 'Containers started');
 
-        context.startStep('setup', 'Setting up Frappe bench');
+        context.startStep('setup', 'Setup bench');
         failingStepId = 'setup';
         const branch = resolveBenchBranch(bench.frappeVersion);
         const initArgs = composeBenchArgs(projectName, ['init', '--frappe-branch', branch, '--skip-redis-config-generation', '--ignore-exist', '.']);
@@ -185,59 +193,28 @@ export const orchestrateBenchCreation = (
           throw new Error(`bench init failed with exit code ${initResult.code}. Check logs for details.`);
         }
 
-        // Configure redis services
-        await execPromise(
-          command,
-          composeBenchArgs(projectName, ['set-config', '-g', 'db_host', 'mariadb']),
-          bench.path,
-          (out) => context.log('info', out, 'setup'),
-          runtimeEnv,
-          { idleTimeout: IDLE_TIMEOUT_MS, maxTimeout: MAX_WALL_CLOCK_MS }
-        );
-        await execPromise(
-          command,
-          composeBenchArgs(projectName, ['set-config', '-g', 'redis_cache', 'redis://redis:6379']),
-          bench.path,
-          (out) => context.log('info', out, 'setup'),
-          runtimeEnv,
-          { idleTimeout: IDLE_TIMEOUT_MS, maxTimeout: MAX_WALL_CLOCK_MS }
-        );
-        await execPromise(
-          command,
-          composeBenchArgs(projectName, ['set-config', '-g', 'redis_queue', 'redis://redis:6379']),
-          bench.path,
-          (out) => context.log('info', out, 'setup'),
-          runtimeEnv,
-          { idleTimeout: IDLE_TIMEOUT_MS, maxTimeout: MAX_WALL_CLOCK_MS }
-        );
-        await execPromise(
-          command,
-          composeBenchArgs(projectName, ['set-config', '-g', 'redis_socketio', 'redis://redis:6379']),
-          bench.path,
-          (out) => context.log('info', out, 'setup'),
-          runtimeEnv,
-          { idleTimeout: IDLE_TIMEOUT_MS, maxTimeout: MAX_WALL_CLOCK_MS }
-        );
-
-        // Bind web server and socketio to 0.0.0.0 so they are accessible from the host
-        await execPromise(
-          command,
-          composeBenchArgs(projectName, ['set-config', '-g', 'host', '0.0.0.0']),
-          bench.path,
-          (out) => context.log('info', out, 'setup'),
-          runtimeEnv,
-          { idleTimeout: IDLE_TIMEOUT_MS, maxTimeout: MAX_WALL_CLOCK_MS }
-        );
-
-        // Enable developer mode so that Werkzeug serves static assets correctly
-        await execPromise(
-          command,
-          composeBenchArgs(projectName, ['set-config', '-g', 'developer_mode', '1']),
-          bench.path,
-          (out) => context.log('info', out, 'setup'),
-          runtimeEnv,
-          { idleTimeout: IDLE_TIMEOUT_MS, maxTimeout: MAX_WALL_CLOCK_MS }
-        );
+        // Configure database, redis services, host binding, and developer mode
+        const configPairs: Array<[string, string]> = [
+          ['db_host', 'mariadb'],
+          ['redis_cache', 'redis://redis:6379'],
+          ['redis_queue', 'redis://redis:6379'],
+          ['redis_socketio', 'redis://redis:6379'],
+          ['host', '0.0.0.0'],
+          ['developer_mode', '1'],
+        ];
+        for (const [key, value] of configPairs) {
+          const configRes = await execPromise(
+            command,
+            composeBenchArgs(projectName, ['set-config', '-g', key, value]),
+            bench.path,
+            (out) => context.log('info', out, 'setup'),
+            runtimeEnv,
+            { idleTimeout: IDLE_TIMEOUT_MS, maxTimeout: MAX_WALL_CLOCK_MS }
+          );
+          if (configRes.code !== 0) {
+            throw new Error(`bench set-config ${key} failed with code ${configRes.code}: ${(configRes.stderr || configRes.stdout).trim()}`);
+          }
+        }
 
         // Some app frontends import this key at build time. The value keeps browser
         // socket traffic on the Caddy HTTPS front door, which proxies /socket.io.
@@ -252,7 +229,7 @@ export const orchestrateBenchCreation = (
           (bench.apps ?? []).map((app) => app.trim()).filter(Boolean)
         );
 
-        let finalApps = bench.apps ?? [];
+        let finalApps = benchWithPort.apps ?? [];
         if (appsToInstall.length > 0) {
           failingStepId = 'apps';
           finalApps = await fetchBenchApps(context, {
@@ -260,7 +237,7 @@ export const orchestrateBenchCreation = (
             stepStartDesc: `Adding ${appsToInstall.length} app${appsToInstall.length === 1 ? '' : 's'} to bench`,
             stepCompleteDesc: 'Selected apps added to bench',
             apps: appsToInstall,
-            bench,
+            bench: benchWithPort,
             appCatalogRepo,
             customAppsRepo,
             projectName,
@@ -272,9 +249,9 @@ export const orchestrateBenchCreation = (
           });
         }
 
-        context.startStep('run', 'Starting bench processes');
+        context.startStep('run', 'Start bench');
         failingStepId = 'run';
-        await execPromise(
+        const runRes = await execPromise(
           command,
           [...commonArgs, 'exec', '-d', 'frappe', 'sh', '-c', 'nohup honcho start > logs/honcho.log 2>&1'],
           bench.path,
@@ -282,12 +259,15 @@ export const orchestrateBenchCreation = (
           runtimeEnv,
           { idleTimeout: IDLE_TIMEOUT_MS, maxTimeout: MAX_WALL_CLOCK_MS }
         );
+        if (runRes.code !== 0) {
+          throw new Error(`Failed to start bench processes (code ${runRes.code}): ${(runRes.stderr || runRes.stdout).trim()}`);
+        }
         context.completeStep('run', 'Bench processes started');
 
         await benchesRepo.update(bench.id, { status: 'running', apps: finalApps });
 
         if (siteCreationOptions && siteCreationOptions.siteName) {
-          context.startStep('site-queue', `Queueing initial site creation for ${siteCreationOptions.siteName}`);
+          context.startStep('site-queue', 'Queue site creation');
 
           try {
             await orchestrateSiteCreation(

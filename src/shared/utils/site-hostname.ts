@@ -19,8 +19,12 @@ const collapseDuplicateSuffixes = (value: string): string => {
     host = host.slice(0, -LOCALHOST_SUFFIX.length);
   }
 
-  if (host.endsWith(`${LOCALHOST_SUFFIX}${LOCAL_SUFFIX}`)) {
+  while (host.endsWith(`${LOCALHOST_SUFFIX}${LOCAL_SUFFIX}`)) {
     host = host.slice(0, -LOCAL_SUFFIX.length);
+  }
+
+  while (host.endsWith(`${LOCAL_SUFFIX}${LOCALHOST_SUFFIX}`)) {
+    host = host.slice(0, -(LOCAL_SUFFIX.length + LOCALHOST_SUFFIX.length)) + LOCALHOST_SUFFIX;
   }
 
   return host;
@@ -50,9 +54,4 @@ export const normalizeSiteHost = (value: string): string => {
   }
 
   return host;
-};
-
-export const getSiteHostCandidates = (value: string): string[] => {
-  const canonical = normalizeSiteHost(value);
-  return canonical ? [canonical] : [];
 };

@@ -1,8 +1,10 @@
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import https from 'node:https';
-import { execSync } from 'node:child_process';
+import http from 'node:http';
+import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import { fetchRemoteIconAsDataUrl } from './utils/icon-fetcher.js';
@@ -64,13 +66,6 @@ const CADDY_URLS = {
   win32: `https://github.com/caddyserver/caddy/releases/download/${CADDY_VERSION}/caddy_${CADDY_VERSION.replace(/^v/, '')}_windows_${getPodmanArch(arch)}.zip`,
 };
 
-const quoteShell = (value) => {
-  if (platform === 'win32') {
-    return `"${value.replace(/"/g, '\\"')}"`;
-  }
-  return `'${value.replace(/'/g, `'\\''`)}'`;
-};
-
 const copyFileWithMode = (src, dest) => {
   let attempts = 0;
   while (attempts < 10) {
@@ -130,39 +125,94 @@ exec "$SCRIPT_DIR/podman-real" "$@"
   fs.chmodSync(wrapperPath, 0o755);
 };
 
-function downloadFile(url, targetPath) {
+const MAX_DOWNLOAD_REDIRECTS = 5;
+const DOWNLOAD_TIMEOUT_MS = 120_000;
+
+function verifyFileSha256(filePath, expectedSha256) {
+  if (!expectedSha256) return;
+  const normalizedExpected = expectedSha256.trim().toLowerCase();
+  const actual = createHash('sha256').update(fs.readFileSync(filePath)).digest('hex').toLowerCase();
+  if (actual !== normalizedExpected) {
+    fs.rmSync(filePath, { force: true });
+    throw new Error(`SHA-256 checksum mismatch for ${path.basename(filePath)}: expected ${normalizedExpected}, got ${actual}`);
+  }
+}
+
+function downloadFile(url, targetPath, expectedSha256) {
   return new Promise((resolve, reject) => {
     console.log(`Downloading ${url} ...`);
-    
-    // Follow redirects
-    const download = (targetUrl) => {
-      https.get(targetUrl, (res) => {
+    let settled = false;
+    const fail = (err) => {
+      if (settled) return;
+      settled = true;
+      fs.unlink(targetPath, () => reject(err));
+    };
+
+    const download = (targetUrl, redirectsLeft = MAX_DOWNLOAD_REDIRECTS) => {
+      let parsed;
+      try {
+        parsed = new URL(targetUrl);
+      } catch (err) {
+        fail(new Error(`Invalid download URL "${targetUrl}": ${err.message}`));
+        return;
+      }
+      if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+        fail(new Error(`Unsupported download protocol: ${parsed.protocol}`));
+        return;
+      }
+
+      const client = parsed.protocol === 'https:' ? https : http;
+      const req = client.get(parsed, (res) => {
         if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
-          download(res.headers.location);
+          res.resume();
+          if (redirectsLeft <= 0) {
+            fail(new Error(`Too many redirects while downloading ${url}`));
+            return;
+          }
+          download(new URL(res.headers.location, parsed).toString(), redirectsLeft - 1);
           return;
         }
         if (res.statusCode !== 200) {
-          reject(new Error(`Failed to download ${targetUrl}: ${res.statusCode}`));
+          res.resume();
+          fail(new Error(`Failed to download ${parsed.toString()}: HTTP ${res.statusCode}`));
           return;
         }
 
         const file = fs.createWriteStream(targetPath);
+        res.on('error', (err) => {
+          file.destroy();
+          fail(err);
+        });
+        file.on('error', fail);
         res.pipe(file);
-        
-        file.on('finish', () => {
-          file.close();
-          console.log(`Successfully downloaded to ${targetPath}`);
-          resolve(targetPath);
-        });
 
-        file.on('error', (err) => {
-          fs.unlink(targetPath, () => reject(err));
+        file.on('finish', () => {
+          file.close((closeErr) => {
+            if (closeErr) {
+              fail(closeErr);
+              return;
+            }
+            if (settled) return;
+            try {
+              verifyFileSha256(targetPath, expectedSha256);
+            } catch (checksumErr) {
+              settled = true;
+              reject(checksumErr);
+              return;
+            }
+            settled = true;
+            console.log(`Successfully downloaded to ${targetPath}`);
+            resolve(targetPath);
+          });
         });
-      }).on('error', (err) => {
-        fs.unlink(targetPath, () => reject(err));
       });
+
+      req.setTimeout(DOWNLOAD_TIMEOUT_MS, () => {
+        req.destroy(new Error(`Download timed out after ${DOWNLOAD_TIMEOUT_MS}ms: ${parsed.toString()}`));
+      });
+      req.on('error', fail);
     };
-    
+
     download(url);
   });
 }
@@ -172,7 +222,7 @@ function getTarCommand() {
     // Prefer Windows' built-in bsdtar so Git Bash's GNU tar doesn't treat "D:\..." as a remote host.
     const systemTar = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe');
     if (fs.existsSync(systemTar)) {
-      return quoteShell(systemTar);
+      return systemTar;
     }
   }
   return 'tar';
@@ -180,18 +230,17 @@ function getTarCommand() {
 
 function extractZip(zipPath, targetDir) {
   console.log(`Extracting ${zipPath} ...`);
-  // Simple extraction using open source zip utility natively available
   if (platform === 'darwin' || platform === 'linux') {
-    execSync(`unzip -o ${quoteShell(zipPath)} -d ${quoteShell(targetDir)}`);
+    execFileSync('unzip', ['-o', zipPath, '-d', targetDir]);
   } else if (platform === 'win32') {
-    execSync(`${getTarCommand()} -xf ${quoteShell(zipPath)} -C ${quoteShell(targetDir)}`);
+    execFileSync(getTarCommand(), ['-xf', zipPath, '-C', targetDir]);
   }
 }
 
 function extractArchive(archivePath, targetDir) {
   if (archivePath.endsWith('.tar.gz')) {
     console.log(`Extracting ${archivePath} ...`);
-    execSync(`${getTarCommand()} -xzf ${quoteShell(archivePath)} -C ${quoteShell(targetDir)}`);
+    execFileSync(getTarCommand(), ['-xzf', archivePath, '-C', targetDir]);
     return;
   }
 
@@ -311,7 +360,7 @@ async function main() {
 
       await downloadFile(podmanUrl, podmanPkgTarget);
       fs.rmSync(podmanExpandDir, { recursive: true, force: true });
-      execSync(`pkgutil --expand-full ${quoteShell(podmanPkgTarget)} ${quoteShell(podmanExpandDir)}`);
+      execFileSync('pkgutil', ['--expand-full', podmanPkgTarget, podmanExpandDir]);
 
       const payloadBase = path.join(podmanExpandDir, 'podman.pkg', 'Payload', 'podman');
       const podmanRealDest = path.join(BIN_DIR, 'podman-real');
@@ -409,6 +458,9 @@ async function main() {
 
     // Cache images
     const appsData = JSON.parse(fs.readFileSync(appsJsonTarget, 'utf8'));
+    if (!appsData || !Array.isArray(appsData.apps)) {
+      throw new Error('Invalid downloaded apps.json: expected an object with an "apps" array');
+    }
     let imagesCached = 0;
     for (const app of appsData.apps) {
       if (app.logo_url && app.logo_url.startsWith('http')) {

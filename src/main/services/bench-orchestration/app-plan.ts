@@ -43,7 +43,7 @@ export const resolveAppPlan = async (options: {
   installedApps?: readonly string[];
   appCatalogRepo?: { findById?: (id: string) => Promise<AppCatalogItem | null> };
   customAppsList: readonly CustomAppItem[];
-  onMissingRequiredApp?: (dep: string, requiredBy: string) => Promise<CustomAppItem | null>;
+  onMissingRequiredApp?: (dep: string, requiredBy: string, requiredBySource?: string) => Promise<CustomAppItem | null>;
 }): Promise<AppPlanResult> => {
   const {
     requestedApps,

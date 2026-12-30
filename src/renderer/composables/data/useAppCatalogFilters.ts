@@ -10,7 +10,7 @@ export function useAppCatalogFilters(options?: { frappeVersion?: Ref<string | un
   const sort = ref<CatalogSort>('name-asc');
   const { state, reload } = useAppCatalog();
 
-  const categories = computed(() => getCatalogCategories(state.value.data ?? []));
+  const categories = computed(() => getCatalogCategories());
   const categoryOptions = computed(() => [
     { label: 'All categories', value: '' },
     ...categories.value.map((category) => ({ label: category.label, value: category.id })),

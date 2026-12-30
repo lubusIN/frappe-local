@@ -24,8 +24,9 @@ export const orchestrateBenchDeletion = (
     cancellable: false,
     cancellableAfterMs: TASK_CANCELLABLE_AFTER_MS,
     run: async (context) => {
+      let dbDeleted = false;
       const removeBenchDirectoryBestEffort = async () => {
-        context.startStep('fs', 'Removing bench directory');
+        context.startStep('fs', 'Remove directory');
         try {
           if (fs.existsSync(bench.path)) {
             context.log('info', `Removing directory: ${bench.path}`, 'fs');
@@ -36,7 +37,8 @@ export const orchestrateBenchDeletion = (
                 context.log('warning', `Node fs.rm failed with EPERM, falling back to native rmdir...`, 'fs');
                 await new Promise<void>((resolve, reject) => {
                   const child = spawn('cmd.exe', ['/c', 'rmdir', '/s', '/q', bench.path], { windowsHide: true });
-                  child.on('close', (code: number) => {
+                  child.on('error', reject);
+                  child.on('close', (code: number | null) => {
                     if (code === 0) resolve();
                     else reject(new Error(`Native rmdir failed with code ${code}`));
                   });
@@ -57,7 +59,7 @@ export const orchestrateBenchDeletion = (
         // Set status to queued so the UI knows to poll for updates
         await benchesRepo.update(bench.id, { status: 'queued' });
 
-        context.startStep('runtime', 'Checking podman status');
+        context.startStep('runtime', 'Check runtime');
         const runtimeReady = await ensureRuntimeRunning((msg) => context.log('info', msg, 'runtime'));
         if (runtimeReady) {
           context.completeStep('runtime', 'Podman is ready');
@@ -66,7 +68,7 @@ export const orchestrateBenchDeletion = (
           context.completeStep('runtime', 'Podman unavailable; skipping container cleanup');
         }
 
-        context.startStep('deleting', 'Deleting...');
+        context.startStep('deleting', 'Delete bench');
         const command = getBinaryPath('docker-compose');
         const projectName = getComposeProjectName(bench.id);
         const args = [...benchComposeArgs(projectName, getBenchComposePath(bench.path)), 'down', '-v', '--remove-orphans'];
@@ -127,7 +129,7 @@ export const orchestrateBenchDeletion = (
           }
         }
 
-        context.startStep('db', 'Removing database records');
+        context.startStep('db', 'Remove records');
 
         // Remove sites
         const allSites = await sitesRepo.findAll();
@@ -139,6 +141,7 @@ export const orchestrateBenchDeletion = (
 
         // Remove bench
         await benchesRepo.delete(bench.id);
+        dbDeleted = true;
         context.completeStep('db', 'Database records removed');
 
         await removeBenchDirectoryBestEffort();
@@ -151,9 +154,17 @@ export const orchestrateBenchDeletion = (
           }
         }
       } catch (error) {
-        await removeBenchDirectoryBestEffort();
+        if (dbDeleted) {
+          await removeBenchDirectoryBestEffort();
+        }
         context.log('error', `Force deletion failed: ${errorMessage(error)}`);
-        await benchesRepo.update(bench.id, { status: bench.status });
+        if (!dbDeleted) {
+          try {
+            await benchesRepo.update(bench.id, { status: bench.status });
+          } catch (dbErr) {
+            context.log('warning', `Could not revert bench status: ${errorMessage(dbErr)}`);
+          }
+        }
         throw error;
       }
     }

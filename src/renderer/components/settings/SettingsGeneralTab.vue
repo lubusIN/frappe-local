@@ -1,10 +1,10 @@
 <template>
   <SettingsHeader
-    title="Preferences"
-    description="Choose how you want to use the application by setting your preferences."
+    title="General"
+    description="Defaults for your local environment."
   />
   <SettingsBody>
-    <div>
+    <div class="pt-4">
       <StatePanel
         v-if="error"
         kind="error"
@@ -24,50 +24,61 @@
         class="divide-y divide-outline-gray-2"
       >
         <SettingsRow
-          title="Default Frappe Version"
-          description="Select the Frappe version to use when creating new benches."
+          title="Frappe Version"
+          description="Default for new benches."
         >
-          <FrappeVersionSelect v-model="formData.defaultFrappeVersion" />
+          <FrappeVersionSelect
+            :model-value="form.defaultFrappeVersion"
+            class="min-w-28"
+            @update:model-value="updateField('defaultFrappeVersion', $event)"
+          />
         </SettingsRow>
 
         <SettingsRow
           title="Storage Path"
-          description="The directory where all your local benches and sites will be stored."
+          description="Directory for benches and sites."
         >
-          <div class="flex gap-2 w-full sm:w-80">
-            <FormControl
-              v-model="formData.storagePath"
-              type="text"
-              placeholder="/path/to/storage"
-              required
-              class="flex-1"
-            />
-            <Button
-              size="md"
-              variant="subtle"
-              @click="$emit('pickStoragePath')"
-            >
-              Browse
-            </Button>
-          </div>
+          <TextInput
+            :model-value="form.storagePath"
+            type="text"
+            placeholder="/path/to/storage"
+            required
+            class="w-full sm:w-72"
+            @update:model-value="updateField('storagePath', String($event ?? ''))"
+          >
+            <template #suffix>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                icon="lucide-folder-open"
+                tooltip="Browse folder"
+                aria-label="Browse storage path"
+                class="-me-1.5"
+                @click="$emit('pickStoragePath')"
+              />
+            </template>
+          </TextInput>
         </SettingsRow>
 
         <SettingsRow
           title="Terminal"
-          description="Select the terminal application to use when opening bench shells."
+          description="Used for opening bench shells."
         >
-          <div class="flex flex-col gap-2 w-full sm:w-80">
-            <FormControl
+          <div class="flex flex-col items-end gap-2">
+            <Select
               :model-value="selectedTerminalOption"
-              type="select"
               :options="terminalOptions"
-              @update:model-value="$emit('update:selectedTerminalOption', $event)"
+              class="min-w-28"
+              @update:model-value="$emit('update:selectedTerminalOption', String($event ?? 'default'))"
             />
             <FormControl
               v-if="selectedTerminalOption === 'custom'"
-              v-model="formData.terminalPreference"
+              :model-value="form.terminalPreference"
               type="text"
-              placeholder="Custom command or binary path (e.g., /usr/local/bin/my-term)"
+              placeholder="e.g. /usr/local/bin/my-term"
+              class="w-full sm:w-72"
+              @update:model-value="updateField('terminalPreference', $event)"
             />
           </div>
         </SettingsRow>
@@ -77,20 +88,27 @@
 </template>
 
 <script setup lang="ts">
-import { Button, FormControl, SettingsHeader, SettingsBody, SettingsRow } from 'frappe-ui';
+import { Button, FormControl, Select, SettingsHeader, SettingsBody, SettingsRow, TextInput } from 'frappe-ui';
 import StatePanel from '@frappe-local/renderer/components/ui/StatePanel.vue';
 import FrappeVersionSelect from '@frappe-local/renderer/components/ui/FrappeVersionSelect.vue';
 import type { Settings } from '@frappe-local/shared/domain';
 
-const props = defineProps<{
+defineProps<{
   form: Settings;
   loading: boolean;
   error: string | null;
-  terminalOptions: Array<{label: string, value: string}>;
+  terminalOptions: Array<{ label: string; value: string }>;
   selectedTerminalOption: string;
 }>();
 
-const formData = props.form;
+const emit = defineEmits<{
+  (e: 'refresh'): void;
+  (e: 'pickStoragePath'): void;
+  (e: 'update:selectedTerminalOption', value: string): void;
+  (e: 'update:field', key: keyof Settings, value: Settings[keyof Settings]): void;
+}>();
 
-defineEmits(['refresh', 'pickStoragePath', 'update:selectedTerminalOption']);
+const updateField = <K extends keyof Settings>(key: K, value: Settings[K]) => {
+  emit('update:field', key, value);
+};
 </script>

@@ -15,47 +15,57 @@
 
     <div
       v-if="displayAppIds.length === 0"
-      class="text-sm text-ink-gray-5"
+      class="flex flex-col items-start gap-3.5 pt-2 text-sm text-ink-gray-5"
     >
-      No apps installed.
+      <span>{{ context === 'site' ? 'No apps installed on this site yet.' : 'No apps added to this bench yet.' }}</span>
+      <Button
+        v-if="showManageButton"
+        variant="subtle"
+        size="xs"
+        icon-left="lucide-plus"
+        label="Add"
+        @click="$emit('manage-apps')"
+      />
     </div>
 
     <div
       v-else
-      class="grid grid-cols-[repeat(auto-fill,minmax(220px,1fr))] gap-3"
+      class="grid grid-cols-[repeat(auto-fill,minmax(260px,1fr))] gap-x-8 gap-y-1"
     >
       <div
         v-for="appId in displayAppIds"
         :key="appId"
-        class="flex items-center gap-3 p-2 bg-surface-base border border-outline-gray-2 hover:border-outline-gray-3 transition-colors rounded-5"
+        class="group flex cursor-pointer items-center gap-3.5 rounded-7 px-3 py-2.5 -mx-3 transition-colors hover:bg-surface-gray-1"
+        @click="openAppDetails(appId)"
       >
         <img
           v-if="getAppInfo(appId).icon && !imageErrors[appId]"
           :src="getAppInfo(appId).icon"
-          class="w-10 h-10 shrink-0 rounded-5 object-cover shadow-sm ring-1 ring-outline-gray-2"
+          alt=""
+          class="size-10 shrink-0 rounded-6 object-cover ring-1 ring-outline-gray-2"
           @error="imageErrors[appId] = true"
         >
         <div
           v-else
-          class="flex w-8 h-8 shrink-0 items-center justify-center rounded-5 bg-surface-gray-2 text-xs font-semibold text-ink-gray-5 shadow-sm ring-1 ring-outline-gray-2"
+          class="flex size-10 shrink-0 items-center justify-center rounded-6 bg-surface-gray-2 text-sm-semibold text-ink-gray-6 ring-1 ring-outline-gray-2"
         >
           {{ (getAppInfo(appId).title || getAppInfo(appId).name || appId).charAt(0).toUpperCase() }}
         </div>
 
-        <div class="flex-1 min-w-0">
-          <div class="truncate text-sm font-medium text-ink-gray-9">
+        <div class="flex min-w-0 flex-1 flex-col gap-0.5">
+          <span class="truncate text-sm-medium text-ink-gray-9 group-hover:underline decoration-outline-gray-4 underline-offset-2">
             {{ getAppTitle(appId) }}
-          </div>
+          </span>
           <div
             v-if="getInstalledMeta(appId)?.version || getUpdateInfo(appId)?.hasUpdate"
-            class="mt-1 flex items-center gap-1.5 flex-wrap"
+            class="flex items-center gap-1.5"
           >
             <Tooltip
               v-if="getInstalledMeta(appId)?.version"
               :text="formatMetaTooltip(appId)"
               :disabled="!formatMetaTooltip(appId)"
             >
-              <span class="font-mono text-[11px] text-ink-gray-5">
+              <span class="shrink-0 font-mono text-[11px] text-ink-gray-5">
                 v{{ getInstalledMeta(appId)?.version }}
               </span>
             </Tooltip>
@@ -65,8 +75,9 @@
             >
               <Badge
                 variant="subtle"
+                size="sm"
                 :theme="getUpdateInfo(appId)?.blocked ? 'amber' : 'blue'"
-                class="w-max"
+                class="shrink-0"
               >
                 Update
               </Badge>
@@ -76,15 +87,37 @@
 
         <Dropdown
           :options="getAppOpenOptions(appId)"
+          side="bottom"
+          align="end"
         >
           <Button
+            size="sm"
             variant="ghost"
-            icon="lucide-more-vertical"
-            class="!size-7 text-ink-gray-5 hover:text-ink-gray-9"
+            icon="lucide-more-horizontal"
+            aria-label="App actions"
+            @click.stop
           />
+          <template #item-label="{ item }">
+            <Tooltip
+              v-if="item.disabled && getDisabledItemReason(item)"
+              :text="getDisabledItemReason(item)"
+              side="left"
+              :hover-delay="0"
+            >
+              <span class="pointer-events-auto block w-full cursor-not-allowed">
+                {{ item.label }}
+              </span>
+            </Tooltip>
+            <span v-else>{{ item.label }}</span>
+          </template>
         </Dropdown>
       </div>
     </div>
+
+    <AppDetailsDialog
+      v-model:open="detailsDialogOpen"
+      :app="selectedAppDetails"
+    />
   </div>
 </template>
 
@@ -92,6 +125,7 @@
 import { Badge, Button, Dropdown, Tooltip, toast } from 'frappe-ui';
 import type { DropdownItem } from 'frappe-ui';
 import { ref, computed } from 'vue';
+import AppDetailsDialog, { type AppDetailsData } from '@frappe-local/renderer/components/dialogs/AppDetailsDialog.vue';
 import { useAppCatalog, useBenches } from '@frappe-local/renderer/composables/data';
 import {
   getBenchAppUpdateInfo,
@@ -102,12 +136,18 @@ import { useEditorStatus, useIpc, useProgressCenter, useResourceTaskState, runAn
 import { useAppHealth } from '@frappe-local/renderer/composables/system/useAppHealth';
 import { toastTask } from '@frappe-local/renderer/composables/ui/toastTask';
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   appIds: string[];
   benchId: string;
   benchStatus?: string;
   context: 'bench' | 'site';
-}>();
+  canRemove?: boolean;
+  showManageButton?: boolean;
+}>(), {
+  benchStatus: undefined,
+  canRemove: true,
+  showManageButton: false,
+});
 
 const displayAppIds = computed(() => {
   const resolvedNames = new Set<string>();
@@ -130,6 +170,7 @@ const displayAppIds = computed(() => {
 
 const emit = defineEmits<{
   (e: 'remove-app', appId: string): void;
+  (e: 'manage-apps'): void;
 }>();
 
 const { getAppInfo, getAppTitle } = useAppCatalog();
@@ -137,6 +178,38 @@ const { isEditorInstalled } = useEditorStatus();
 const { benches, openAppInEditor, refresh, error: openError } = useBenches();
 const { tasks, activeLogTaskId: selectedTaskId } = useProgressCenter();
 const { getLatestRelevantTaskId } = useResourceTaskState('bench', computed(() => tasks.value || []));
+
+const detailsDialogOpen = ref(false);
+const selectedAppDetails = ref<AppDetailsData | null>(null);
+
+const openAppDetails = (appId: string) => {
+  const info = getAppInfo(appId);
+  const meta = getInstalledMeta(appId);
+  selectedAppDetails.value = {
+    id: info.id || appId,
+    name: getAppTitle(appId),
+    slug: info.slug || info.name || appId,
+    description: info.description,
+    icon: info.icon,
+    source: info.source,
+    type: info.type,
+    verified: info.verified,
+    license: info.license,
+    stars: info.stars,
+    website: info.website,
+    documentation: info.documentation,
+    categories: info.categories,
+    requiredApps: info.requiredApps,
+    installBranches: info.installBranches,
+    latestByBranch: info.latestByBranch,
+    supportedBenchVersions: info.compatibility?.supportedBenchVersions,
+    minimumFrappeVersion: info.compatibility?.minimumFrappeVersion,
+    installedVersion: meta?.version,
+    installedBranch: meta?.branch,
+    installedCommit: meta?.commit,
+  };
+  detailsDialogOpen.value = true;
+};
 
 const getInstalledMeta = (appId: string) => {
   const bench = benches.value.find((b) => b.id === props.benchId);
@@ -201,8 +274,32 @@ const onUpdateApp = async (appId: string) => {
   });
 };
 
+const getDisabledItemReason = (item: { label?: string; disabled?: boolean }): string => {
+  if (!item.disabled) return '';
+  const devContainerLabel = isWindows.value ? 'VS Code' : 'Dev Container';
+  if (item.label === 'VS Code' && !isEditorInstalled.value) {
+    return 'VS Code is not installed';
+  }
+  if (item.label === devContainerLabel) {
+    if (!isEditorInstalled.value) return 'VS Code is not installed';
+    if (props.benchStatus !== 'running') return 'Start the bench first';
+  }
+  if (item.label === 'Remove' || item.label === 'Uninstall') {
+    return props.benchStatus !== 'running'
+      ? 'Start the bench first'
+      : 'Wait for current operation to finish';
+  }
+  return '';
+};
+
 const getAppOpenOptions = (appId: string) => {
-  const editorOptions: Exclude<DropdownItem, { group: string }>[] = [];
+  const editorOptions: Exclude<DropdownItem, { group: string }>[] = [
+    {
+      label: 'Details',
+      icon: 'lucide-info',
+      onClick: () => openAppDetails(appId),
+    },
+  ];
 
   if (props.context === 'bench') {
     const updateInfo = getUpdateInfo(appId);
@@ -244,6 +341,8 @@ const getAppOpenOptions = (appId: string) => {
     },
   });
 
+  const isRemoveDisabled = !props.canRemove || props.benchStatus !== 'running';
+
   return [
     {
       group: 'Open in',
@@ -256,6 +355,7 @@ const getAppOpenOptions = (appId: string) => {
           label: props.context === 'bench' ? 'Remove' : 'Uninstall',
           icon: 'lucide-trash-2',
           theme: 'red' as const,
+          disabled: isRemoveDisabled,
           onClick: () => {
             emit('remove-app', appId);
           },

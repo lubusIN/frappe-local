@@ -67,7 +67,7 @@ services:
       - bench-workspace:/workspace` : `
       - ../:/workspace:cached`}
       - ./${MARIADB_CLIENT_CONFIG_FILENAME}:/etc/mysql/conf.d/${MARIADB_CLIENT_CONFIG_FILENAME}:ro
-${options.shareSshKeys ? '      - ~/.ssh:/home/frappe/.ssh:ro\n' : ''}${options.localVolumes ? options.localVolumes.map(v => `      - ${v.source}:${v.target}`).join('\n') : ''}
+${options.shareSshKeys ? '      - ~/.ssh:/home/frappe/.ssh:ro\n' : ''}${options.localVolumes ? options.localVolumes.map((v) => `      - ${JSON.stringify(`${v.source}:${v.target}`)}`).join('\n') : ''}
     ports:
       - "127.0.0.1:${httpPort}:8000"
       - "127.0.0.1:${socketPort}:9000"

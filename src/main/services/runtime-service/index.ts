@@ -1,11 +1,11 @@
+import { app } from 'electron';
 import { execPromise, getBinaryPath } from '@frappe-local/main/utils';
-import { cleanupStaleMacPodmanProcesses, getPodmanMachines, isPodmanMachineRequired } from '@frappe-local/main/utils/podman';
+import { cleanupStaleMacPodmanProcesses, getPodmanMachines, isPodmanMachineRequired, isPodmanMachineRunning } from '@frappe-local/main/utils/podman';
 
 import { createMainLogger } from '@frappe-local/main/logger';
 import path from 'node:path';
 import fs from 'node:fs';
 import os from 'node:os';
-import { exec as execCommand } from 'node:child_process';
 import type { PodmanMachineStatus } from '@frappe-local/main/utils/podman/podman';
 import { PODMAN_RUNTIME_TIMEOUTS, STANDARD_IDLE_TIMEOUT_MS, STANDARD_MAX_TIMEOUT_MS } from '@frappe-local/main/constants';
 
@@ -33,10 +33,13 @@ export async function ensureRuntimeRunning(onLog?: (message: string) => void): P
 }
 
 export async function stopRuntime(onLog?: (message: string) => void): Promise<void> {
+  const releaseLock = await acquireMachineOperationLock();
   try {
     await runPodman(['machine', 'stop', FRAPPE_LOCAL_MACHINE_NAME], 'Stopping Podman machine', undefined, onLog);
   } catch (error) {
     logger.error(`Failed to stop runtime: ${errorMessage(error)}`);
+  } finally {
+    releaseLock();
   }
 }
 
@@ -44,7 +47,7 @@ export async function isRuntimeRunning(): Promise<boolean> {
   try {
     const machines = await getPodmanMachines();
     const machine = machines.find((m) => m.Name === FRAPPE_LOCAL_MACHINE_NAME);
-    return machine?.Running || machine?.CurrentlyRunning || machine?.State === 'running' || false;
+    return machine ? isPodmanMachineRunning(machine) : false;
   } catch {
     return false;
   }
@@ -205,14 +208,22 @@ export async function getRuntimeEnv(): Promise<NodeJS.ProcessEnv> {
   // Create an isolated Docker config directory so docker-compose does NOT read
   // ~/.docker/config.json (which may have "currentContext": "desktop-linux"
   // that forces connection to Docker Desktop's socket instead of our Podman socket).
-  const isolatedConfigDir = path.join(os.tmpdir(), 'frappe-local-docker-config');
-  try {
-    if (!fs.existsSync(isolatedConfigDir)) {
-      fs.mkdirSync(isolatedConfigDir, { recursive: true });
+  const isolatedConfigDir = (() => {
+    try {
+      if (typeof app?.getPath === 'function') {
+        return path.join(app.getPath('userData'), 'docker-config');
+      }
+    } catch {
+      // Fallback for bare Node/test environments
     }
+    return path.join(os.homedir(), '.frappe-local', 'docker-config');
+  })();
+  try {
+    fs.mkdirSync(isolatedConfigDir, { recursive: true, mode: 0o700 });
     const configPath = path.join(isolatedConfigDir, 'config.json');
-    if (!fs.existsSync(configPath)) {
-      fs.writeFileSync(configPath, '{}', 'utf8');
+    const existingContent = fs.existsSync(configPath) ? fs.readFileSync(configPath, 'utf8').trim() : '';
+    if (existingContent !== '{}') {
+      fs.writeFileSync(configPath, '{}', { encoding: 'utf8', mode: 0o600 });
     }
   } catch (err) {
     logger.warn(`Failed to create isolated Docker config dir: ${err}`);
@@ -483,7 +494,16 @@ async function ensurePodmanRunning(onLog?: (message: string) => void): Promise<b
       } catch (err) {
         if (process.platform === 'win32' && errorMessage(err).toLowerCase().includes('timed out')) {
           logWarn('Podman machine ls timed out. WSL might be deadlocked. Forcefully terminating WSL VM...');
-          await new Promise<void>((resolve) => execCommand(`wsl --terminate ${FRAPPE_LOCAL_WSL_DISTRO_NAME}`, () => resolve()));
+          await execPromise(
+            'wsl.exe',
+            ['--terminate', FRAPPE_LOCAL_WSL_DISTRO_NAME],
+            undefined,
+            undefined,
+            undefined,
+            { idleTimeout: 15_000, maxTimeout: 30_000 }
+          ).catch((terminateErr) => {
+            logWarn(`Failed to terminate WSL distro: ${errorMessage(terminateErr)}`);
+          });
           logMsg('Retrying podman machine ls...');
           machines = await getPodmanMachines();
         } else {
@@ -575,12 +595,17 @@ async function ensurePodmanRunning(onLog?: (message: string) => void): Promise<b
           } else if (process.platform === 'win32' && (normalizedMessage.includes('all pipe instances are busy') || normalizedMessage.includes('ssh error') || normalizedMessage.includes('machine is not listening on ssh port'))) {
             logWarn('Frappe Local Podman VM appears stuck. Restarting only its WSL distribution...');
             try {
-              await new Promise<void>((resolve, reject) => {
-                execCommand(`wsl --terminate ${FRAPPE_LOCAL_WSL_DISTRO_NAME}`, (error) => {
-                  if (error) reject(error);
-                  else resolve();
-                });
-              });
+              const terminateRes = await execPromise(
+                'wsl.exe',
+                ['--terminate', FRAPPE_LOCAL_WSL_DISTRO_NAME],
+                undefined,
+                undefined,
+                undefined,
+                { idleTimeout: 15_000, maxTimeout: 30_000 }
+              );
+              if (terminateRes.code !== 0) {
+                logWarn(`wsl --terminate exited ${terminateRes.code}: ${(terminateRes.stderr || terminateRes.stdout).trim()}`);
+              }
               logMsg('Frappe Local Podman WSL distribution stopped. Retrying machine start...');
               await runPodman(['machine', 'start', FRAPPE_LOCAL_MACHINE_NAME], 'Starting Podman machine', undefined, onLog);
             } catch (wslErr) {

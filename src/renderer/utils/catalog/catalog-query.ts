@@ -9,13 +9,52 @@ export type CatalogFilters = {
   readonly sort: CatalogSort;
 };
 
+const CATEGORY_ORDER = [
+  'applications',
+  'compliance',
+  'developer-tools',
+  'extensions',
+  'integrations',
+  'utilities',
+  'other',
+] as const;
+
+const CATEGORY_LABELS: Record<(typeof CATEGORY_ORDER)[number], string> = {
+  applications: 'Applications',
+  compliance: 'Compliance',
+  'developer-tools': 'Developer Tools',
+  extensions: 'Extensions',
+  integrations: 'Integrations',
+  utilities: 'Utilities',
+  other: 'Other',
+};
+
+const KNOWN_CATEGORIES = new Set<string>(CATEGORY_ORDER);
+
+const normalizeCategoryId = (value: string): string =>
+  value.trim().toLowerCase().replace(/\s+/g, '-');
+
 const getItemCategories = (item: CatalogAppItem): string[] => {
-  if (item.categories && item.categories.length > 0) {
-    return item.categories;
-  }
   if (item.category) {
-    return [item.category];
+    const normalized = normalizeCategoryId(item.category);
+    if (KNOWN_CATEGORIES.has(normalized)) {
+      return [normalized];
+    }
   }
+
+  if (item.categories && item.categories.length > 0) {
+    const mapped = Array.from(
+      new Set(
+        item.categories
+          .map(normalizeCategoryId)
+          .filter((cat) => KNOWN_CATEGORIES.has(cat))
+      )
+    );
+    if (mapped.length > 0) {
+      return mapped;
+    }
+  }
+
   return ['other'];
 };
 
@@ -25,6 +64,27 @@ const sourceHostFromUrl = (url: string): string => {
   } catch {
     return '';
   }
+};
+
+const compareVersions = (left: string, right: string): number => {
+  const parseParts = (value: string) =>
+    value.trim().replace(/^v/i, '').split(/[.-]/).map((part) => (/^\d+$/.test(part) ? Number(part) : part.toLowerCase()));
+  const a = parseParts(left);
+  const b = parseParts(right);
+  const len = Math.max(a.length, b.length);
+  for (let i = 0; i < len; i++) {
+    const partA = a[i];
+    const partB = b[i];
+    if (partA === undefined) return -1;
+    if (partB === undefined) return 1;
+    if (typeof partA === 'number' && typeof partB === 'number') {
+      if (partA !== partB) return partA - partB;
+      continue;
+    }
+    const cmp = String(partA).localeCompare(String(partB));
+    if (cmp !== 0) return cmp;
+  }
+  return 0;
 };
 
 export const filterAndSortCatalog = (
@@ -64,7 +124,7 @@ export const filterAndSortCatalog = (
   } else if (filters.sort === 'name-desc') {
     sorted.sort((a, b) => b.name.localeCompare(a.name));
   } else {
-    sorted.sort((a, b) => b.version.localeCompare(a.version));
+    sorted.sort((a, b) => compareVersions(b.version, a.version));
   }
 
   return sorted;
@@ -84,49 +144,11 @@ export type CategoryInfo = {
   readonly label: string;
 };
 
-const CATEGORY_LABELS: Record<string, string> = {
-  core: 'Core Framework',
-  business: 'Business & ERP',
-  'crm-support': 'CRM & Support',
-  productivity: 'Productivity & Collaboration',
-  learning: 'Learning',
-  tools: 'Tools & Utilities',
-  other: 'Other',
-};
-
-export const getCatalogCategories = (items: readonly CatalogAppItem[]): CategoryInfo[] => {
-  const seen = new Set<string>();
-  const categories: CategoryInfo[] = [];
-
-  // Maintain a specific ordering
-  const order = ['core', 'business', 'crm-support', 'productivity', 'learning', 'tools', 'other'];
-
-  for (const key of order) {
-    if (items.some((item) => getItemCategories(item).includes(key))) {
-      seen.add(key);
-      categories.push({
-        id: key,
-        label: CATEGORY_LABELS[key] ?? key,
-      });
-    }
-  }
-
-  // Any remaining categories not in the predefined list
-  for (const item of items) {
-    const cats = getItemCategories(item);
-    for (const cat of cats) {
-      if (!seen.has(cat)) {
-        seen.add(cat);
-        categories.push({
-          id: cat,
-          label: CATEGORY_LABELS[cat] ?? cat,
-        });
-      }
-    }
-  }
-
-  return categories;
-};
+export const getCatalogCategories = (): CategoryInfo[] =>
+  CATEGORY_ORDER.map((key) => ({
+    id: key,
+    label: CATEGORY_LABELS[key],
+  }));
 
 /**
  * Group items by category, preserving a deterministic ordering of groups.
@@ -134,7 +156,7 @@ export const getCatalogCategories = (items: readonly CatalogAppItem[]): Category
 export const groupCatalogByCategory = (
   items: readonly CatalogAppItem[]
 ): Array<{ category: CategoryInfo; items: CatalogAppItem[] }> => {
-  const categories = getCatalogCategories(items);
+  const categories = getCatalogCategories();
   const grouped: Array<{ category: CategoryInfo; items: CatalogAppItem[] }> = [];
 
   for (const cat of categories) {

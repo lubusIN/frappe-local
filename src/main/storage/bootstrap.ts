@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { AppCatalogItem } from '@frappe-local/shared/domain';
 import { createMainLogger } from '@frappe-local/main/logger';
 import type { StorageAdapter } from '@frappe-local/main/storage';
@@ -11,12 +12,23 @@ type InitializeStorageOptions = {
 
 const storageLogger = createMainLogger('storage');
 
+export const computeAppCatalogSeedHash = (appCatalogSeed: AppCatalogItem[]): string =>
+  createHash('sha256').update(JSON.stringify(appCatalogSeed)).digest('hex');
+
 export const applyAppCatalogSeed = (
   snapshot: StorageSnapshot,
   appCatalogSeed: AppCatalogItem[],
   appCatalogSeedVersion: number
 ): StorageSnapshot => {
-  if (snapshot.metadata.appCatalogSeedVersion >= appCatalogSeedVersion) {
+  if (appCatalogSeed.length === 0 && snapshot.appCatalog.length > 0) {
+    return snapshot;
+  }
+
+  const seedHash = computeAppCatalogSeedHash(appCatalogSeed);
+  if (
+    snapshot.metadata.appCatalogSeedHash === seedHash &&
+    snapshot.metadata.appCatalogSeedVersion >= appCatalogSeedVersion
+  ) {
     return snapshot;
   }
 
@@ -27,7 +39,8 @@ export const applyAppCatalogSeed = (
     appCatalog: appCatalogSeed,
     metadata: {
       ...snapshot.metadata,
-      appCatalogSeedVersion,
+      appCatalogSeedVersion: Math.max(snapshot.metadata.appCatalogSeedVersion, appCatalogSeedVersion),
+      appCatalogSeedHash: seedHash,
       updatedAt: now,
     },
   };
@@ -49,7 +62,11 @@ export const initializeStorage = async (
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
       throw error;
     }
-    snapshot = createDefaultStorageSnapshot(options.appCatalogSeed, options.appCatalogSeedVersion);
+    snapshot = createDefaultStorageSnapshot(
+      options.appCatalogSeed,
+      options.appCatalogSeedVersion,
+      computeAppCatalogSeedHash(options.appCatalogSeed)
+    );
     await adapter.writeSnapshot(snapshot);
     storageLogger.info(`created new storage snapshot at ${storageFilePath}`);
   }

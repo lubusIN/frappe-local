@@ -58,7 +58,11 @@ describe('terminal utilities', () => {
   it('uses specified terminal preference when opening bench shell', async () => {
     if (process.platform === 'darwin') {
       await openBenchShell('/tmp/bench', 'test-proj', {}, 'iTerm');
-      expect(mockExec).toHaveBeenCalledWith(expect.stringContaining('osascript'), expect.anything());
+      expect(mockSpawn).toHaveBeenCalledWith(
+        'osascript',
+        expect.arrayContaining(['-e', expect.stringContaining('tell application "iTerm"')]),
+        expect.objectContaining({ detached: true })
+      );
     }
     if (process.platform === 'win32') {
       await openBenchShell('C:\\Benches\\Bench With Spaces', 'test-proj', {
@@ -82,7 +86,11 @@ describe('terminal utilities', () => {
   it('falls back to default terminal command when preference is default', async () => {
     if (process.platform === 'darwin') {
       await openBenchShell('/tmp/bench', 'test-proj', {}, 'default');
-      expect(mockExec).toHaveBeenCalledWith(expect.stringContaining('open -a Terminal'), expect.anything());
+      expect(mockSpawn).toHaveBeenCalledWith(
+        'open',
+        expect.arrayContaining(['-a', 'Terminal']),
+        expect.objectContaining({ detached: true })
+      );
     }
     if (process.platform === 'win32') {
       await openBenchShell('C:\\Bench', 'test-proj', {}, 'default');
@@ -97,14 +105,22 @@ describe('terminal utilities', () => {
   it('handles custom terminal binary commands', async () => {
     if (process.platform === 'darwin') {
       await openBenchShell('/tmp/bench', 'test-proj', {}, '/usr/local/bin/my-term');
-      expect(mockExec).toHaveBeenCalledWith(expect.stringContaining('open -a "/usr/local/bin/my-term"'), expect.anything());
+      expect(mockSpawn).toHaveBeenCalledWith(
+        'open',
+        expect.arrayContaining(['-a', '/usr/local/bin/my-term']),
+        expect.objectContaining({ detached: true })
+      );
     }
   });
 
   it('uses specified terminal preference when opening site shell', async () => {
     if (process.platform === 'darwin') {
       await openSiteShell('/tmp/bench', 'test-proj', 'site1.local', {}, 'iTerm');
-      expect(mockExec).toHaveBeenCalledWith(expect.stringContaining('osascript'), expect.anything());
+      expect(mockSpawn).toHaveBeenCalledWith(
+        'osascript',
+        expect.arrayContaining(['-e', expect.stringContaining('tell application "iTerm"')]),
+        expect.objectContaining({ detached: true })
+      );
     }
     if (process.platform === 'win32') {
       await openSiteShell('C:\\Bench', 'test-proj', 'site1.local', {}, 'powershell.exe');

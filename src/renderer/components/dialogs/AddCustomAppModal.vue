@@ -27,7 +27,6 @@
             type="text"
             label="GitHub Repository URL"
             placeholder="e.g. https://github.com/frappe/hrms"
-            :disabled="isExtracting || isSaving"
             :error="error || undefined"
           />
           
@@ -91,11 +90,9 @@
               type="text"
               label="Local Folder Path"
               placeholder="/Users/username/projects/my-app"
-              :disabled="isExtracting || isSaving"
               class="flex-1"
             />
             <Button
-              :disabled="isExtracting || isSaving"
               @click="pickFolder"
             >
               Browse
@@ -112,8 +109,9 @@
           class="flex flex-row items-center gap-4 border-t border-outline-gray-1 pt-3"
         >
           <Switch
-            v-model="shareSshKeysEnabled"
+            :model-value="shareSshKeysEnabled"
             size="sm"
+            aria-label="Share SSH Keys with Benches"
             @update:model-value="onToggleSshKeys"
           />
           <div class="flex flex-col">
@@ -135,8 +133,7 @@
         </Button>
         <Button
           variant="solid"
-          :disabled="!isValid || isExtracting || isSaving"
-          :loading="isExtracting || isSaving"
+          :disabled="!isValid"
           @click="onConfirm"
         >
           Add App
@@ -156,10 +153,10 @@
 </template>
 
 <script setup lang="ts">
-import { Alert, Button, Dialog, Switch, TabButtons, FormControl, ErrorMessage, debounce, toast } from 'frappe-ui';
+import { Alert, Button, Dialog, Switch, TabButtons, FormControl, ErrorMessage } from 'frappe-ui';
 import ConfirmationDialog from '@frappe-local/renderer/components/dialogs/ConfirmationDialog.vue';
-import { computed, onMounted, ref, watch, markRaw } from 'vue';
-import type { CustomAppListItem, ExtractedCustomAppMetadata } from '@frappe-local/shared/core';
+import { computed, onBeforeUnmount, onMounted, ref, watch, markRaw } from 'vue';
+import { useCustomApps } from '@frappe-local/renderer/composables/data';
 import { useSshKeys } from '@frappe-local/renderer/composables/system';
 import GithubIcon from '../icons/GithubIcon.vue';
 
@@ -169,13 +166,13 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   (e: 'close'): void;
-  (e: 'added', app: CustomAppListItem): void;
+  (e: 'enqueued'): void;
 }>();
+
+const { pendingCustomApps, enqueue } = useCustomApps();
 
 const appType = ref<'github' | 'local'>('github');
 const source = ref(props.initialSource ?? '');
-const isExtracting = ref(false);
-const isSaving = ref(false);
 const error = ref<string | null>(null);
 
 const shareSshKeysEnabled = ref(false);
@@ -192,28 +189,42 @@ onMounted(async () => {
   }
 });
 
-const checkVisibility = debounce(async (url: string) => {
-  if (!url || appType.value !== 'github') {
-    isRepoPrivate.value = false;
-    isCheckingVisibility.value = false;
-    return;
+let visibilityTimer: ReturnType<typeof setTimeout> | null = null;
+const cancelVisibilityCheck = () => {
+  if (visibilityTimer) {
+    clearTimeout(visibilityTimer);
+    visibilityTimer = null;
   }
-  isCheckingVisibility.value = true;
-  try {
-    const isPublic = await window.frappeLocal?.checkGithubRepoVisibility(url);
-    if (source.value !== url) return;
-    isRepoPrivate.value = !isPublic;
-  } catch (err) {
-    console.error('Failed to check repo visibility:', err);
-    if (source.value !== url) return;
-    // Assume private if check fails so they can still see the SSH option
-    isRepoPrivate.value = true;
-  } finally {
-    if (source.value === url) {
+};
+
+const checkVisibility = (url: string) => {
+  cancelVisibilityCheck();
+  visibilityTimer = setTimeout(async () => {
+    visibilityTimer = null;
+    if (!url || appType.value !== 'github') {
+      isRepoPrivate.value = false;
       isCheckingVisibility.value = false;
+      return;
     }
-  }
-}, 500);
+    isCheckingVisibility.value = true;
+    try {
+      const isPublic = await window.frappeLocal?.checkGithubRepoVisibility(url);
+      if (source.value !== url) return;
+      isRepoPrivate.value = !isPublic;
+    } catch (err) {
+      console.error('Failed to check repo visibility:', err);
+      if (source.value !== url) return;
+      // Assume private if check fails so they can still see the SSH option
+      isRepoPrivate.value = true;
+    } finally {
+      if (source.value === url) {
+        isCheckingVisibility.value = false;
+      }
+    }
+  }, 500);
+};
+
+onBeforeUnmount(cancelVisibilityCheck);
 
 watch(source, (newVal) => {
   if (newVal && appType.value === 'github') {
@@ -227,21 +238,29 @@ watch(source, (newVal) => {
 
 const { showSshConfirmation, pendingSshValue, handleSshToggle, performSshSave } = useSshKeys();
 
-const onToggleSshKeys = async () => {
-  const settings = await window.frappeLocal?.getSettings();
-  if (settings && settings.shareSshKeys === shareSshKeysEnabled.value) {
+const onToggleSshKeys = async (nextValue: boolean) => {
+  const settings = await window.frappeLocal?.getSettings().catch(() => null);
+  if (settings && settings.shareSshKeys === nextValue) {
+    shareSshKeysEnabled.value = nextValue;
     return; // Ignore if the value hasn't actually changed in the backend
   }
-  await handleSshToggle(shareSshKeysEnabled.value);
+  await handleSshToggle(nextValue, async () => {
+    const ok = await performSshSave(nextValue, false);
+    if (ok) {
+      shareSshKeysEnabled.value = nextValue;
+    }
+  });
 };
 
 const onConfirmSshSave = async () => {
   showSshConfirmation.value = false;
-  await performSshSave(pendingSshValue.value, true);
+  const ok = await performSshSave(pendingSshValue.value, true);
+  if (ok) {
+    shareSshKeysEnabled.value = pendingSshValue.value;
+  }
 };
 
 const onCancelSshSave = () => {
-  shareSshKeysEnabled.value = !shareSshKeysEnabled.value;
   showSshConfirmation.value = false;
 };
 
@@ -266,6 +285,9 @@ const pickFolder = async () => {
 };
 
 watch(appType, () => {
+  cancelVisibilityCheck();
+  isCheckingVisibility.value = false;
+  isRepoPrivate.value = false;
   source.value = '';
   error.value = null;
 });
@@ -289,74 +311,36 @@ const onConfirm = async () => {
 
   try {
     const existingApps = await window.frappeLocal?.listCustomApps();
-    if (existingApps) {
-      const isDuplicate = existingApps.some(app => {
-        if (app.type === 'local' && appType.value === 'local') {
-          return app.source.replace(/\/$/, '') === cleanSource.replace(/\/$/, '');
-        }
-        if (app.type === 'github' && appType.value === 'github') {
-          const normalize = (s: string) => {
-            return s.toLowerCase()
-              .replace(/\/+$/, '')
-              .replace(/\.git$/, '')
-              .replace(/^https:\/\/github\.com\//, '')
-              .replace(/^git@github\.com:/, '');
-          };
-          return normalize(app.source) === normalize(cleanSource);
-        }
-        return false;
-      });
-
-      if (isDuplicate) {
-        error.value = 'An app with this source already exists.';
-        return;
+    const candidates = [
+      ...(existingApps ?? []).map((app) => ({ type: app.type, source: app.source })),
+      ...pendingCustomApps.value.map((app) => ({ type: app.type, source: app.source })),
+    ];
+    const isDuplicate = candidates.some((app) => {
+      if (app.type === 'local' && appType.value === 'local') {
+        return app.source.replace(/\/$/, '') === cleanSource.replace(/\/$/, '');
       }
+      if (app.type === 'github' && appType.value === 'github') {
+        const normalize = (s: string) =>
+          s.toLowerCase()
+            .replace(/\/+$/, '')
+            .replace(/\.git$/, '')
+            .replace(/^https:\/\/github\.com\//, '')
+            .replace(/^git@github\.com:/, '');
+        return normalize(app.source) === normalize(cleanSource);
+      }
+      return false;
+    });
+
+    if (isDuplicate) {
+      error.value = 'An app with this source already exists.';
+      return;
     }
   } catch (err) {
     console.warn('Failed to check existing apps for duplicates:', err);
   }
 
-  // For GitHub, if it's HTTPS, keep it for extraction, but we might want SSH later. 
-  // Let's do extraction first.
-  isExtracting.value = true;
-  let metadata: ExtractedCustomAppMetadata;
-  try {
-    const res = await window.frappeLocal?.extractCustomApp(appType.value, cleanSource);
-    if (!res) throw new Error('API not available or failed to extract app metadata');
-    metadata = res;
-  } catch (err) {
-    error.value = err instanceof Error ? err.message : 'Failed to extract app metadata';
-    isExtracting.value = false;
-    return;
-  }
-  isExtracting.value = false;
-
-  isSaving.value = true;
-  try {
-    const created = await window.frappeLocal?.createCustomApp({
-      name: metadata.name,
-      title: metadata.title,
-      description: metadata.description || '',
-      type: appType.value,
-      source: cleanSource,
-      branch: metadata.branch,
-      license: metadata.license,
-      requiredApps: metadata.requiredApps,
-      installBranches: metadata.installBranches,
-      releases: metadata.releases,
-      compatibility: metadata.compatibility,
-      icon: metadata.icon,
-    });
-    
-    if (!created) throw new Error('API not available or failed to save app');
-
-    toast.success(`App ${created.title || created.name} added successfully`);
-    emit('added', created);
-    close();
-  } catch (err) {
-    error.value = err instanceof Error ? err.message : 'Failed to save app';
-  } finally {
-    isSaving.value = false;
-  }
+  enqueue(appType.value, cleanSource);
+  emit('enqueued');
+  close();
 };
 </script>

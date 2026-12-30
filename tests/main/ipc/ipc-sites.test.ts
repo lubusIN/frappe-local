@@ -632,6 +632,10 @@ describe('sites IPC handlers', () => {
 
     expect(opened).toBe(true);
     expect(openExternal).toHaveBeenCalledWith('http://my-site.localhost:8080');
+
+    const openedDesk = await openSiteHandler?.(undefined, 'site-001', '/app');
+    expect(openedDesk).toBe(true);
+    expect(openExternal).toHaveBeenCalledWith('http://my-site.localhost:8080/app');
   });
 
   it('refreshes front door hosts after a direct site update', async () => {

@@ -20,7 +20,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { MIN_PODMAN_MEMORY_MB } from '@frappe-local/shared/domain';
 
-import { createDefaultStorageSnapshot } from '@frappe-local/main/storage';
+import { computeAppCatalogSeedHash, createDefaultStorageSnapshot } from '@frappe-local/main/storage';
 
 import { triggerManualUpdateCheck, triggerUpdateDownload, triggerUpdateInstall } from '@frappe-local/main/updater';
 
@@ -49,6 +49,19 @@ export const registerSystemIpc = (
 
     if (checkType === 'system-restart') {
       if (process.platform !== 'win32') return false;
+      const { dialog } = await import('electron');
+      const { response } = await dialog.showMessageBox({
+        type: 'warning',
+        buttons: ['Restart Now', 'Cancel'],
+        defaultId: 1,
+        cancelId: 1,
+        title: 'Restart Computer',
+        message: 'Restart your computer now to complete WSL2 setup?',
+        detail: 'Any unsaved work in other applications may be lost.',
+      });
+      if (response !== 0) {
+        return false;
+      }
       mainLogger.info('Triggering system restart...');
       await execPromise('shutdown', ['/r', '/t', '0']);
       return true;
@@ -110,7 +123,7 @@ export const registerSystemIpc = (
   });
 
   ipcMainLike.handle(ipcChannels.taskRunnerReadLog, async (_event: unknown, taskId: unknown): Promise<string> => {
-    if (typeof taskId !== 'string' || !/^[a-zA-Z0-9_.-]+$/.test(taskId)) {
+    if (typeof taskId !== 'string' || !/^[a-zA-Z0-9_-][a-zA-Z0-9_.-]*$/.test(taskId) || taskId.includes('..')) {
       throw new Error('Invalid task id.');
     }
 
@@ -118,9 +131,29 @@ export const registerSystemIpc = (
       return '';
     }
 
-    const logPath = path.join(runtimePaths.logsPath, 'tasks', `${taskId}.log`);
+    const tasksDir = path.resolve(runtimePaths.logsPath, 'tasks');
+    const logPath = path.resolve(tasksDir, `${taskId}.log`);
+    if (!logPath.startsWith(`${tasksDir}${path.sep}`)) {
+      throw new Error('Invalid task id.');
+    }
+    const MAX_LOG_READ_BYTES = 5 * 1024 * 1024;
     try {
-      return await fs.promises.readFile(logPath, 'utf8');
+      const stat = await fs.promises.lstat(logPath);
+      if (stat.isSymbolicLink() || !stat.isFile()) {
+        return '';
+      }
+      if (stat.size <= MAX_LOG_READ_BYTES) {
+        return await fs.promises.readFile(logPath, 'utf8');
+      }
+      const handle = await fs.promises.open(logPath, 'r');
+      try {
+        const buffer = Buffer.alloc(MAX_LOG_READ_BYTES);
+        const startOffset = Math.max(0, stat.size - MAX_LOG_READ_BYTES);
+        const { bytesRead } = await handle.read(buffer, 0, MAX_LOG_READ_BYTES, startOffset);
+        return `... [Log truncated to last 5 MB] ...\n${buffer.subarray(0, bytesRead).toString('utf8')}`;
+      } finally {
+        await handle.close();
+      }
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
         return '';
@@ -130,19 +163,29 @@ export const registerSystemIpc = (
   });
 
   ipcMainLike.handle(ipcChannels.utilsCheckGithubRepoVisibility, async (_event: unknown, url: unknown): Promise<boolean> => {
-    if (typeof url !== 'string' || !url) return false;
+    if (typeof url !== 'string' || !url.trim()) return false;
     try {
-      // Basic extraction of owner/repo from various formats:
-      let checkUrl = url;
-      if (url.startsWith('https://github.com/')) {
-        checkUrl = url.replace(/\.git$/, '');
-      } else if (url.startsWith('git@github.com:')) {
-        checkUrl = `https://github.com/${url.substring(15).replace(/\.git$/, '')}`;
+      const trimmed = url.trim();
+      let checkUrl: string;
+      if (trimmed.startsWith('git@github.com:')) {
+        checkUrl = `https://github.com/${trimmed.slice('git@github.com:'.length).replace(/\.git$/i, '')}`;
       } else {
-        return false;
+        const parsed = new URL(trimmed);
+        if ((parsed.protocol !== 'https:' && parsed.protocol !== 'http:') || parsed.hostname.toLowerCase() !== 'github.com') {
+          return false;
+        }
+        checkUrl = `https://github.com${parsed.pathname.replace(/\.git$/i, '')}`;
       }
-      
-      const response = await fetch(checkUrl, { method: 'HEAD' });
+
+      const parsedCheck = new URL(checkUrl);
+      const segments = parsedCheck.pathname.split('/').filter(Boolean);
+      if (segments.length !== 2) return false;
+
+      const response = await fetch(parsedCheck.toString(), {
+        method: 'HEAD',
+        redirect: 'manual',
+        signal: AbortSignal.timeout(8000),
+      });
       // GitHub returns 200 for public repos, 404/401 for private or non-existent
       return response.status === 200;
     } catch {
@@ -172,9 +215,29 @@ export const registerSystemIpc = (
   });
 
   ipcMainLike.handle(ipcChannels.diagnosticsResetDevState, async (): Promise<boolean> => {
-    BrowserWindow.getAllWindows()[0]?.webContents.send(ipcChannels.appLifecycleState, {
-      state: 'resetting'
-    });
+    const broadcastLifecycle = (state: 'resetting' | 'ready') => {
+      BrowserWindow.getAllWindows().forEach((win) => {
+        if (!win.isDestroyed()) {
+          win.webContents.send(ipcChannels.appLifecycleState, { state });
+        }
+      });
+    };
+
+    const activeTasks = (taskRunner.listTasks?.() ?? []).filter((task) => task.status === 'running' || task.status === 'queued' || task.status === 'cancelling');
+    if (activeTasks.length > 0) {
+      throw new Error('Cannot reset environment while background tasks are running. Cancel or wait for them to finish first.');
+    }
+
+    const isSafeToRemoveDir = (candidate: string): boolean => {
+      const resolved = path.resolve(candidate);
+      const root = path.parse(resolved).root;
+      const home = path.resolve(os.homedir());
+      const cwd = path.resolve(process.cwd());
+      return Boolean(resolved) && resolved !== root && resolved !== home && resolved !== cwd;
+    };
+
+    broadcastLifecycle('resetting');
+    try {
     mainLogger.info('RESET initiated. Evaluating system state...');
     const benches = await repositories.benches.findAll();
     let podmanMachineRemovalError: Error | null = null;
@@ -219,6 +282,10 @@ export const registerSystemIpc = (
       mainLogger.info(`RESET Cleaning: Evaluating ${benches.length} recorded bench folder(s) for removal...`);
       for (const bench of benches) {
         try {
+          if (!isSafeToRemoveDir(bench.path)) {
+            mainLogger.warn(`RESET Safety: Refusing to remove unsafe bench path: ${bench.path}`);
+            continue;
+          }
           if (fs.existsSync(bench.path)) {
             await fs.promises.rm(bench.path, { recursive: true, force: true });
             mainLogger.info(`Removed bench folder: ${bench.path}`);
@@ -234,15 +301,18 @@ export const registerSystemIpc = (
     }
 
     const settings = await getCurrentSettings(repositories.settings);
+    const resolvedSettingsStorage = settings?.storagePath ? resolveUserPath(settings.storagePath) : '';
     const managedBenchesDirectories = new Set([
       path.join(runtimePaths.userDataPath, 'benches'),
-      ...(settings?.storagePath
-        ? [path.join(resolveUserPath(settings.storagePath), 'benches')]
-        : []),
+      ...(resolvedSettingsStorage ? [path.join(resolvedSettingsStorage, 'benches')] : []),
     ]);
 
     for (const benchesDir of managedBenchesDirectories) {
       try {
+        if (!isSafeToRemoveDir(benchesDir)) {
+          mainLogger.warn(`RESET Safety: Refusing to remove unsafe benches directory: ${benchesDir}`);
+          continue;
+        }
         if (fs.existsSync(benchesDir)) {
           await fs.promises.rm(benchesDir, { recursive: true, force: true });
           mainLogger.info(`Removed dormant benches folder: ${benchesDir}`);
@@ -283,7 +353,8 @@ export const registerSystemIpc = (
     await fs.promises.rm(runtimePaths.configPath, { recursive: true, force: true });
     await fs.promises.mkdir(runtimePaths.storagePath, { recursive: true });
 
-    const snapshot = createDefaultStorageSnapshot(getDefaultAppCatalogSeed(), APP_CATALOG_SEED_VERSION);
+    const seed = getDefaultAppCatalogSeed();
+    const snapshot = createDefaultStorageSnapshot(seed, APP_CATALOG_SEED_VERSION, computeAppCatalogSeedHash(seed));
     const storageFilePath = path.join(runtimePaths.storagePath, 'storage.json');
     fs.writeFileSync(storageFilePath, JSON.stringify(snapshot, null, 2), 'utf8');
 
@@ -299,6 +370,9 @@ export const registerSystemIpc = (
 
     mainLogger.info('RESET completed successfully.');
     return true;
+    } finally {
+      broadcastLifecycle('ready');
+    }
   });
 
   ipcMainLike.handle(ipcChannels.systemResourcesGet, (): SystemResources => {
@@ -324,7 +398,15 @@ export const registerSystemIpc = (
     if (typeof url !== 'string') {
       return false;
     }
-    return operations.openExternal(url);
+    try {
+      const parsed = new URL(url.trim());
+      if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+        return false;
+      }
+      return operations.openExternal(parsed.toString());
+    } catch {
+      return false;
+    }
   });
 
   ipcMainLike.handle(ipcChannels.utilsGetAvailableTerminals, async () => {

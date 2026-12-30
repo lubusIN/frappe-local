@@ -22,8 +22,8 @@ export const useBenches = () => {
   const load = async (silent = false) => {
     if (!silent) {
       loading.value = true;
+      error.value = null;
     }
-    error.value = null;
 
     try {
       const ipc = useIpc();
@@ -37,10 +37,13 @@ export const useBenches = () => {
       }
 
       benches.value = newList;
+      if (!silent) {
+        error.value = null;
+      }
     } catch (err) {
       // Keep existing rows visible during background refresh failures.
       if (!silent || benches.value.length === 0) {
-        error.value = String(err);
+        error.value = stripIpcPrefix(String(err));
       }
     } finally {
       if (!silent) {
@@ -57,7 +60,7 @@ export const useBenches = () => {
     try {
       const ipc = useIpc();
       const created = await ipc.createBench(input);
-      benches.value = [created, ...benches.value];
+      benches.value = [created, ...benches.value.filter((b) => b.id !== created.id)];
       // Toast will be shown when status changes from queued to running
       return created;
     } catch (err) {

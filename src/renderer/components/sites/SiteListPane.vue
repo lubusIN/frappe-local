@@ -158,16 +158,22 @@
                     v-else-if="getBenchVersion(site.benchId)"
                     class="text-xs font-mono text-ink-gray-5"
                   >{{ getBenchVersion(site.benchId) }}</span>
-                  <Button
+                  <Tooltip
                     v-if="isBenchRunning(site.benchId)"
-                    variant="ghost"
-                    :icon="'lucide-external-link'"
-                    class="!size-7 -my-1.5 transition-opacity"
-                    :class="[modelValue === site.id ? 'text-ink-gray-9 opacity-100' : 'text-ink-gray-5 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:text-ink-gray-9']"
-                    tooltip="Open in Browser"
-                    :disabled="!isBenchRunning(site.benchId) || updating || isResourceBusy(site.id) || (site.status !== 'ready' && site.status !== 'failure')"
-                    @click.stop="$emit('openExternal', site.id)"
-                  />
+                    :text="updating || isResourceBusy(site.id) ? 'Wait for current operation to finish' : (site.status !== 'ready' && site.status !== 'failure' ? 'Wait for site to be ready' : 'Open in Browser')"
+                  >
+                    <span class="inline-flex">
+                      <Button
+                        variant="ghost"
+                        :icon="'lucide-external-link'"
+                        class="!size-7 -my-1.5 transition-opacity"
+                        :class="[modelValue === site.id ? 'text-ink-gray-9 opacity-100' : 'text-ink-gray-5 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:text-ink-gray-9']"
+                        aria-label="Open in Browser"
+                        :disabled="!isBenchRunning(site.benchId) || updating || isResourceBusy(site.id) || (site.status !== 'ready' && site.status !== 'failure')"
+                        @click.stop="$emit('openExternal', site.id)"
+                      />
+                    </span>
+                  </Tooltip>
                 </div>
               </ListCell>
             </ListRow>
@@ -179,8 +185,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, reactive } from 'vue';
-import { Button, FormControl, ScrollArea } from 'frappe-ui';
+import { computed, reactive, watch } from 'vue';
+import { Button, FormControl, ScrollArea, Tooltip } from 'frappe-ui';
 import { List, ListCell, ListRow, ListRows } from 'frappe-ui/list';
 import FirstRunGuide, { type FirstRunGuideLink } from '@frappe-local/renderer/components/FirstRunGuide.vue';
 import StatePanel from '@frappe-local/renderer/components/ui/StatePanel.vue';
@@ -188,8 +194,9 @@ import EmptyState from '@frappe-local/renderer/components/ui/EmptyState.vue';
 import { filterSites } from '@frappe-local/renderer/utils/sites';
 import type { SiteListItem, BenchListItem } from '@frappe-local/shared/core';
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   modelValue: string | undefined;
+  benchFilter?: string;
   sites: SiteListItem[];
   allBenches: BenchListItem[];
   loading: boolean;
@@ -197,9 +204,11 @@ const props = defineProps<{
   updating: boolean;
   error: string | null;
   isResourceBusy: (id: string) => boolean;
-}>();
+}>(), {
+  benchFilter: '',
+});
 
-defineEmits(['update:modelValue', 'select', 'refresh', 'create', 'openExternal']);
+const emit = defineEmits(['update:modelValue', 'update:benchFilter', 'select', 'refresh', 'create', 'openExternal']);
 
 const SELECT_ALL = '__all__';
 
@@ -208,7 +217,14 @@ const siteSetupLinks = computed<FirstRunGuideLink[]>(() => [
   { label: 'Review runtime', to: '/diagnostics' },
 ]);
 
-const filters = reactive({ benchId: '', search: '' });
+const filters = reactive({ benchId: props.benchFilter, search: '' });
+
+watch(
+  () => props.benchFilter,
+  (val) => {
+    filters.benchId = val || '';
+  }
+);
 
 const benchFilterOptions = computed(() => [
   { label: 'All benches', value: SELECT_ALL },
@@ -217,7 +233,11 @@ const benchFilterOptions = computed(() => [
 
 const filterSelection = computed({
   get: () => filters.benchId || SELECT_ALL,
-  set: (value: string) => { filters.benchId = value === SELECT_ALL ? '' : value; },
+  set: (value: string) => {
+    const next = value === SELECT_ALL ? '' : value;
+    filters.benchId = next;
+    emit('update:benchFilter', next);
+  },
 });
 
 const filteredSites = computed(() => filterSites(props.sites, filters));
@@ -225,6 +245,7 @@ const filteredSites = computed(() => filterSites(props.sites, filters));
 const clearFilters = () => {
   filters.benchId = '';
   filters.search = '';
+  emit('update:benchFilter', '');
 };
 
 const getBenchName = (id: string) => {

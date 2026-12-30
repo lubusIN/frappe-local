@@ -342,22 +342,30 @@ export const ensureBenchDevcontainer = async (
     const composePath = getBinaryPath('docker-compose');
     const dockerHost = runtimeEnv['DOCKER_HOST'] || process.env['DOCKER_HOST'] || '';
     const dockerConfig = runtimeEnv['DOCKER_CONFIG'] || process.env['DOCKER_CONFIG'] || '';
+    const escapeShSingle = (value: string): string => `'${value.replace(/'/g, "'\\''")}'`;
+    const escapeBatValue = (value: string): string => value.replace(/[\r\n]/g, '').replace(/"/g, '""').replace(/%/g, '%%');
+
     if (process.platform === 'win32') {
-      const composeProjectBat = composeProjectName ? `if not defined COMPOSE_PROJECT_NAME set COMPOSE_PROJECT_NAME=${composeProjectName}\r\n` : '';
-      const dockerBat = `@echo off\r\nif not defined DOCKER_HOST set DOCKER_HOST=${dockerHost}\r\nif not defined CONTAINER_HOST set CONTAINER_HOST=%DOCKER_HOST%\r\nif not defined DOCKER_CONFIG set DOCKER_CONFIG=${dockerConfig}\r\n"${podmanPath}" %*\r\n`;
-      const composeBat = `@echo off\r\nif not defined DOCKER_HOST set DOCKER_HOST=${dockerHost}\r\nif not defined CONTAINER_HOST set CONTAINER_HOST=%DOCKER_HOST%\r\nif not defined DOCKER_CONFIG set DOCKER_CONFIG=${dockerConfig}\r\n${composeProjectBat}"${composePath}" %*\r\n`;
+      const safeProject = composeProjectName ? escapeBatValue(composeProjectName) : '';
+      const safeDockerHost = escapeBatValue(dockerHost);
+      const safeDockerConfig = escapeBatValue(dockerConfig);
+      const safePodmanPath = escapeBatValue(podmanPath);
+      const safeComposePath = escapeBatValue(composePath);
+      const composeProjectBat = safeProject ? `if not defined COMPOSE_PROJECT_NAME set "COMPOSE_PROJECT_NAME=${safeProject}"\r\n` : '';
+      const dockerBat = `@echo off\r\nif not defined DOCKER_HOST set "DOCKER_HOST=${safeDockerHost}"\r\nif not defined CONTAINER_HOST set "CONTAINER_HOST=%DOCKER_HOST%"\r\nif not defined DOCKER_CONFIG set "DOCKER_CONFIG=${safeDockerConfig}"\r\n"${safePodmanPath}" %*\r\n`;
+      const composeBat = `@echo off\r\nif not defined DOCKER_HOST set "DOCKER_HOST=${safeDockerHost}"\r\nif not defined CONTAINER_HOST set "CONTAINER_HOST=%DOCKER_HOST%"\r\nif not defined DOCKER_CONFIG set "DOCKER_CONFIG=${safeDockerConfig}"\r\n${composeProjectBat}"${safeComposePath}" %*\r\n`;
       fs.writeFileSync(path.join(devcontainerBinDir, 'docker.bat'), dockerBat, 'utf8');
       fs.writeFileSync(path.join(devcontainerBinDir, 'docker-compose.bat'), composeBat, 'utf8');
     } else {
-      const composeProjectSh = composeProjectName ? `export COMPOSE_PROJECT_NAME="\${COMPOSE_PROJECT_NAME:-${composeProjectName}}"\n` : '';
-      const dockerSh = `#!/bin/sh\nexport DOCKER_HOST="\${DOCKER_HOST:-${dockerHost}}"\nexport CONTAINER_HOST="\${CONTAINER_HOST:-$DOCKER_HOST}"\nexport DOCKER_CONFIG="\${DOCKER_CONFIG:-${dockerConfig}}"\nexec "${podmanPath}" "$@"\n`;
-      const composeSh = `#!/bin/sh\nexport DOCKER_HOST="\${DOCKER_HOST:-${dockerHost}}"\nexport CONTAINER_HOST="\${CONTAINER_HOST:-$DOCKER_HOST}"\nexport DOCKER_CONFIG="\${DOCKER_CONFIG:-${dockerConfig}}"\n${composeProjectSh}exec "${composePath}" "$@"\n`;
+      const composeProjectSh = composeProjectName ? `if [ -z "$COMPOSE_PROJECT_NAME" ]; then export COMPOSE_PROJECT_NAME=${escapeShSingle(composeProjectName)}; fi\n` : '';
+      const dockerSh = `#!/bin/sh\nif [ -z "$DOCKER_HOST" ]; then export DOCKER_HOST=${escapeShSingle(dockerHost)}; fi\nexport CONTAINER_HOST="\${CONTAINER_HOST:-$DOCKER_HOST}"\nif [ -z "$DOCKER_CONFIG" ]; then export DOCKER_CONFIG=${escapeShSingle(dockerConfig)}; fi\nexec ${escapeShSingle(podmanPath)} "$@"\n`;
+      const composeSh = `#!/bin/sh\nif [ -z "$DOCKER_HOST" ]; then export DOCKER_HOST=${escapeShSingle(dockerHost)}; fi\nexport CONTAINER_HOST="\${CONTAINER_HOST:-$DOCKER_HOST}"\nif [ -z "$DOCKER_CONFIG" ]; then export DOCKER_CONFIG=${escapeShSingle(dockerConfig)}; fi\n${composeProjectSh}exec ${escapeShSingle(composePath)} "$@"\n`;
       const dockerShPath = path.join(devcontainerBinDir, 'docker');
       const composeShPath = path.join(devcontainerBinDir, 'docker-compose');
       fs.writeFileSync(dockerShPath, dockerSh, 'utf8');
       fs.writeFileSync(composeShPath, composeSh, 'utf8');
-      fs.chmodSync(dockerShPath, '755');
-      fs.chmodSync(composeShPath, '755');
+      fs.chmodSync(dockerShPath, 0o755);
+      fs.chmodSync(composeShPath, 0o755);
     }
 
     let settings: Record<string, unknown> = {};
@@ -396,7 +404,7 @@ export const getFirstBenchSiteName = (benchPath: string): string | null => {
     const siteNames = fs.readdirSync(sitesPath, { withFileTypes: true })
       .filter((entry) => entry.isDirectory())
       .map((entry) => entry.name)
-      .filter((name) => !['assets', 'archived_sites', 'common_site_config.json'].includes(name))
+      .filter((name) => !['assets', 'archived_sites', 'languages', 'common_site_config.json'].includes(name))
       .sort((left, right) => left.localeCompare(right));
 
     return siteNames[0] ?? null;
@@ -478,7 +486,7 @@ export const ensureBenchSocketioPort = async (
       if (fs.existsSync(currentSitePath)) {
         const currentSite = fs.readFileSync(currentSitePath, 'utf8').trim();
         const siteFolderPath = path.join(benchPath, 'sites', currentSite);
-        if (!fs.existsSync(siteFolderPath)) {
+        if (!currentSite || !fs.existsSync(siteFolderPath)) {
           if (defaultSite) {
             fs.writeFileSync(currentSitePath, defaultSite, 'utf8');
           } else {
@@ -542,7 +550,7 @@ export const restartBenchProcesses = async (
   },
   context?: import('@frappe-local/main/services').TaskExecutionContext
 ) => {
-  if (context) context.startStep('restart', 'Restarting bench processes');
+  if (context) context.startStep('restart', 'Restart bench');
   
   // Kill existing honcho/bench start process
   await execPromise(

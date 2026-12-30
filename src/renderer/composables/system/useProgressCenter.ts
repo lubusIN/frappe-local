@@ -1,9 +1,20 @@
 import { computed, onMounted, onUnmounted, reactive, ref, toRef, toRefs, watch } from 'vue';
-import { createDefaultProgressCenterState, createProgressCenterController, filterProgressTasks, reconcileSavedProgressTasks, type ProgressTaskSummary } from '@frappe-local/renderer/controllers';
+import { createDefaultProgressCenterState, createProgressCenterController, filterProgressTasks, isProgressTaskActive, reconcileSavedProgressTasks, sortProgressTasksActiveFirst, type ProgressTaskSummary } from '@frappe-local/renderer/controllers';
 import { useIpc } from '@frappe-local/renderer/composables/system/useIpc';
 
 export const ACTIVITIES_STORAGE_KEY = 'frappe-local:activities';
 export const ACKNOWLEDGED_TASKS_KEY = 'frappe-local:acknowledged-tasks';
+
+const MAX_PERSISTED_LOGS_PER_TASK = 200;
+const PERSIST_DEBOUNCE_MS = 500;
+
+const isValidSavedTask = (item: unknown): item is ProgressTaskSummary =>
+  Boolean(
+    item &&
+    typeof item === 'object' &&
+    typeof (item as ProgressTaskSummary).taskId === 'string' &&
+    typeof (item as ProgressTaskSummary).timestamp === 'string'
+  );
 
 const loadSavedTasks = () => {
   try {
@@ -11,7 +22,7 @@ const loadSavedTasks = () => {
     if (saved) {
       const parsed = JSON.parse(saved);
       if (Array.isArray(parsed)) {
-        return reconcileSavedProgressTasks(parsed as ProgressTaskSummary[]);
+        return reconcileSavedProgressTasks(parsed.filter(isValidSavedTask));
       }
     }
   } catch (err) {
@@ -25,12 +36,27 @@ const initialState = createDefaultProgressCenterState();
 initialState.tasks = loadSavedTasks();
 const globalState = reactive(initialState);
 
-watch(() => globalState.tasks, (tasks) => {
+let persistTasksTimer: ReturnType<typeof setTimeout> | null = null;
+const flushSavedTasks = () => {
+  if (persistTasksTimer) {
+    clearTimeout(persistTasksTimer);
+    persistTasksTimer = null;
+  }
   try {
-    localStorage.setItem(ACTIVITIES_STORAGE_KEY, JSON.stringify(tasks));
+    const compactTasks = globalState.tasks.map((task) =>
+      task.logs.length > MAX_PERSISTED_LOGS_PER_TASK
+        ? { ...task, logs: task.logs.slice(-MAX_PERSISTED_LOGS_PER_TASK) }
+        : task
+    );
+    localStorage.setItem(ACTIVITIES_STORAGE_KEY, JSON.stringify(compactTasks));
   } catch (err) {
     console.error('Failed to save activities:', err);
   }
+};
+
+watch(() => globalState.tasks, () => {
+  if (persistTasksTimer) return;
+  persistTasksTimer = setTimeout(flushSavedTasks, PERSIST_DEBOUNCE_MS);
 }, { deep: true });
 
 const loadAcknowledgedTasks = () => {
@@ -85,21 +111,26 @@ export const useProgressCenter = () => {
     globalController = createProgressCenterController(useIpc(), globalState);
   }
 
-  onMounted(async () => {
+  onMounted(() => {
     connectionCount++;
     if (connectionCount === 1) {
-      await globalController?.connect();
+      void globalController?.connect();
     }
   });
 
-  onUnmounted(async () => {
-    connectionCount--;
+  onUnmounted(() => {
+    connectionCount = Math.max(0, connectionCount - 1);
     if (connectionCount === 0) {
-      await globalController?.disconnect();
+      flushSavedTasks();
+      void globalController?.disconnect().catch((err) => {
+        console.error('Failed to disconnect progress center:', err);
+      });
     }
   });
 
-  const filteredTasks = computed(() => filterProgressTasks(globalState));
+  const filteredTasks = computed(() =>
+    sortProgressTasksActiveFirst(filterProgressTasks(globalState))
+  );
 
   const reconnect = async (): Promise<void> => {
     await globalController?.disconnect();
@@ -107,11 +138,32 @@ export const useProgressCenter = () => {
   };
 
   const clearTasks = () => {
+    if (persistTasksTimer) {
+      clearTimeout(persistTasksTimer);
+      persistTasksTimer = null;
+    }
     globalState.tasks = [];
     acknowledgedTasks.clear();
     handledSuccessTaskIds.clear();
+    handledFailureTaskIds.clear();
     localStorage.removeItem(ACTIVITIES_STORAGE_KEY);
     localStorage.removeItem(ACKNOWLEDGED_TASKS_KEY);
+  };
+
+  const clearCompletedTasks = () => {
+    const remaining = globalState.tasks.filter((task) => isProgressTaskActive(task));
+    const remainingIds = new Set(remaining.map((task) => task.taskId));
+    globalState.tasks = remaining;
+    for (const id of Array.from(acknowledgedTasks)) {
+      if (!remainingIds.has(id)) acknowledgedTasks.delete(id);
+    }
+    for (const id of Array.from(handledSuccessTaskIds)) {
+      if (!remainingIds.has(id)) handledSuccessTaskIds.delete(id);
+    }
+    for (const id of Array.from(handledFailureTaskIds)) {
+      const normalizedId = id.startsWith('cancelled:') ? id.slice('cancelled:'.length) : id;
+      if (!remainingIds.has(normalizedId)) handledFailureTaskIds.delete(id);
+    }
   };
 
   return {
@@ -120,6 +172,7 @@ export const useProgressCenter = () => {
     reconnect,
     acknowledgedTasks,
     clearTasks,
+    clearCompletedTasks,
     activeLogTaskId,
   };
 };

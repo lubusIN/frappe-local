@@ -52,6 +52,7 @@
                 <img
                   v-if="row.icon && !imageErrors[row.appId]"
                   :src="row.icon"
+                  alt=""
                   class="size-8 shrink-0 rounded-5 object-cover shadow-sm ring-1 ring-outline-gray-2"
                   @error="imageErrors[row.appId] = true"
                 >

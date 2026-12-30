@@ -1,13 +1,13 @@
 import path from 'node:path';
 import fs from 'node:fs';
 import { errorMessage, filterNonCoreApps, humanizeCreateFailure, isLikelyOutOfMemory } from '@frappe-local/shared/core';
-import { execPromise, getBinaryPath } from '@frappe-local/main/utils';
+import { DEFAULT_HTTP_PORT, execPromise, getBinaryPath, redactCommandArgs } from '@frappe-local/main/utils';
 
 import type { AppCatalogItem, Bench, CreateCustomAppInput, CustomAppItem, Site } from '@frappe-local/shared/domain';
 import type { SiteCreateInput } from '@frappe-local/shared/core';
 import { canAttachSiteToBench } from '@frappe-local/shared/domain';
 import { ensureBenchSocketioPort, getRuntimeEnv, getTaskRunner, restartBenchProcesses, type TaskExecutionContext } from '@frappe-local/main/services';
-import { autoAddMissingRequiredApp, fetchBenchApps, resolveAppPlan, resolveBenchBranch } from '../bench-orchestration';
+import { autoAddMissingRequiredApp, fetchBenchApps, findDependentApps, resolveAppPlan, resolveBenchBranch } from '../bench-orchestration';
 
 import { DATABASE_CREDENTIALS, IDLE_TIMEOUT_MS, MAX_WALL_CLOCK_MS, QUICK_IDLE_TIMEOUT_MS, QUICK_MAX_TIMEOUT_MS, TASK_CANCELLABLE_AFTER_MS, MIGRATE_TASK_CANCELLABLE_AFTER_MS } from '@frappe-local/main/constants';
 import { composeBenchArgs, composeBenchSiteArgs, composeExecArgs, getComposeProjectName } from '@frappe-local/main/utils/podman';
@@ -19,6 +19,51 @@ import {
 } from './utils';
 import type { SiteCommandEnv } from './utils';
 export type { SiteCommandEnv };
+
+const isSafeSiteName = (name: string): boolean => {
+  const trimmed = name.trim();
+  return (
+    Boolean(trimmed) &&
+    trimmed !== '.' &&
+    trimmed !== '..' &&
+    !trimmed.startsWith('-') &&
+    !trimmed.includes('/') &&
+    !trimmed.includes('\\') &&
+    !trimmed.includes('\0')
+  );
+};
+
+const removeSiteDirectorySafely = async (
+  benchPath: string,
+  siteName: string,
+  projectName: string,
+  runtimeCmd: string,
+  runtimeEnv: NodeJS.ProcessEnv,
+  timeout: { idleTimeout?: number; maxTimeout?: number; signal?: null }
+): Promise<void> => {
+  if (!isSafeSiteName(siteName)) {
+    throw new Error(`Refusing to remove invalid site directory name: "${siteName}"`);
+  }
+  if (process.platform === 'win32') {
+    await execPromise(
+      runtimeCmd,
+      composeExecArgs(projectName, 'frappe', ['rm', '-rf', '--', `/workspace/sites/${siteName}`]),
+      benchPath,
+      undefined,
+      runtimeEnv,
+      timeout
+    );
+  } else {
+    const sitesDir = path.resolve(benchPath, 'sites');
+    const siteFolderPath = path.resolve(sitesDir, siteName);
+    if (!siteFolderPath.startsWith(`${sitesDir}${path.sep}`)) {
+      throw new Error(`Refusing to remove site path outside sites directory: "${siteName}"`);
+    }
+    if (fs.existsSync(siteFolderPath)) {
+      await fs.promises.rm(siteFolderPath, { recursive: true, force: true });
+    }
+  }
+};
 
 export type SiteCreationDependencies = {
   readonly benches: {
@@ -73,8 +118,11 @@ export const orchestrateSiteCreation = async (
 
   const projectName = getComposeProjectName(bench.id);
 
+  let cleanupCreateCompleted = false;
   const cleanupFailedCreate = async (context: TaskExecutionContext) => {
-    context.startStep('cleanup', 'Cleaning up partial site resources');
+    if (cleanupCreateCompleted) return;
+    cleanupCreateCompleted = true;
+    context.startStep('cleanup', 'Clean up');
     const runtimeCmd = getBinaryPath('docker-compose');
     const runtimeEnv = await getRuntimeEnv();
 
@@ -83,7 +131,7 @@ export const orchestrateSiteCreation = async (
       const dropArgs = composeBenchArgs(projectName, [
         'drop-site',
         '--no-backup',
-        '--db-root-username', 'root',
+        '--db-root-username', DATABASE_CREDENTIALS.DB_ROOT_USERNAME,
         '--db-root-password', dbPassword,
         '--force',
         input.name,
@@ -102,21 +150,14 @@ export const orchestrateSiteCreation = async (
     }
 
     try {
-      if (process.platform === 'win32') {
-        await execPromise(
-          runtimeCmd,
-          composeExecArgs(projectName, 'frappe', ['rm', '-rf', `/workspace/sites/${input.name}`]),
-          bench.path,
-          undefined,
-          runtimeEnv,
-          { idleTimeout: QUICK_IDLE_TIMEOUT_MS, maxTimeout: QUICK_MAX_TIMEOUT_MS, signal: null }
-        );
-      } else {
-        const siteFolderPath = path.join(bench.path, 'sites', input.name);
-        if (fs.existsSync(siteFolderPath)) {
-          await fs.promises.rm(siteFolderPath, { recursive: true, force: true });
-        }
-      }
+      await removeSiteDirectorySafely(
+        bench.path,
+        input.name,
+        projectName,
+        runtimeCmd,
+        runtimeEnv,
+        { idleTimeout: QUICK_IDLE_TIMEOUT_MS, maxTimeout: QUICK_MAX_TIMEOUT_MS, signal: null }
+      );
     } catch (cleanupError) {
       context.log('warning', `Filesystem cleanup skipped: ${errorMessage(cleanupError)}`, 'cleanup');
     }
@@ -135,11 +176,11 @@ export const orchestrateSiteCreation = async (
     run: async (context) => {
 
       try {
-        context.startStep('init', 'Preparing site environment');
+        context.startStep('init', 'Prepare site');
         // In frappe_docker, we run commands via compose
         const runtimeCmd = getBinaryPath('docker-compose');
 
-        context.startStep('new-site', `Running bench new-site ${input.name}`);
+        context.startStep('new-site', 'Create site');
 
         // We assume the service name is 'backend' in frappe_docker
         const dbPassword = DATABASE_CREDENTIALS.DB_PASSWORD;
@@ -161,7 +202,7 @@ export const orchestrateSiteCreation = async (
           input.name
         ].filter(Boolean));
 
-        context.log('info', `Running: ${runtimeCmd} ${args.join(' ')}`, 'new-site');
+        context.log('info', `Running: ${runtimeCmd} ${redactCommandArgs(args).join(' ')}`, 'new-site');
 
         const { code, stderr, stdout } = await execPromise(
           runtimeCmd,
@@ -185,7 +226,7 @@ export const orchestrateSiteCreation = async (
         const siteEnv: SiteCommandEnv = { projectName, benchPath: bench.path, runtimeCmd, runtimeEnv };
         await migrateSite(context, input.name, siteEnv);
         await clearSiteCaches(context, input.name, siteEnv);
-        await ensureBenchSocketioPort(bench.path, bench.httpPort ?? 8000, context, 'new-site', { projectName, runtimeCmd, runtimeEnv });
+        await ensureBenchSocketioPort(bench.path, bench.httpPort ?? DEFAULT_HTTP_PORT, context, 'new-site', { projectName, runtimeCmd, runtimeEnv });
         await restartBenchProcesses(siteEnv, context);
 
         const updatedSite = await dependencies.sites.update(createdSite.id, { status: 'ready' });
@@ -269,7 +310,7 @@ export const orchestrateSiteDeletion = async (
     },
     run: async (context) => {
       try {
-        context.startStep('drop-site', `Dropping site ${site.name}`);
+        context.startStep('drop-site', 'Drop site');
         const runtimeCmd = getBinaryPath('docker-compose');
         const projectName = getComposeProjectName(bench.id);
         const runtimeEnv = await getRuntimeEnv();
@@ -278,13 +319,13 @@ export const orchestrateSiteDeletion = async (
         const args = composeBenchArgs(projectName, [
           'drop-site',
           '--no-backup',
-          '--db-root-username', 'root',
+          '--db-root-username', DATABASE_CREDENTIALS.DB_ROOT_USERNAME,
           '--db-root-password', dbPassword,
           '--force',
           site.name
         ]);
 
-        context.log('info', `Running: ${runtimeCmd} ${args.join(' ')}`, 'drop-site');
+        context.log('info', `Running: ${runtimeCmd} ${redactCommandArgs(args).join(' ')}`, 'drop-site');
 
         try {
           const { code, stderr } = await execPromise(
@@ -306,24 +347,17 @@ export const orchestrateSiteDeletion = async (
           context.log('warning', `Failed to drop site database: ${message}`, 'drop-site');
         }
 
-        context.startStep('rm-dir', `Removing site directory`);
+        context.startStep('rm-dir', 'Remove directory');
         try {
-          if (process.platform === 'win32') {
-            await execPromise(
-              runtimeCmd,
-              composeExecArgs(projectName, 'frappe', ['rm', '-rf', `/workspace/sites/${site.name}`]),
-              bench.path,
-              undefined,
-              runtimeEnv,
-              { idleTimeout: QUICK_IDLE_TIMEOUT_MS, maxTimeout: QUICK_MAX_TIMEOUT_MS }
-            );
-          } else {
-            const siteFolderPath = path.join(bench.path, 'sites', site.name);
-            if (fs.existsSync(siteFolderPath)) {
-              await fs.promises.rm(siteFolderPath, { recursive: true, force: true });
-            }
-          }
-          await ensureBenchSocketioPort(bench.path, bench.httpPort ?? 8000, context, 'rm-dir', { projectName, runtimeCmd, runtimeEnv });
+          await removeSiteDirectorySafely(
+            bench.path,
+            site.name,
+            projectName,
+            runtimeCmd,
+            runtimeEnv,
+            { idleTimeout: QUICK_IDLE_TIMEOUT_MS, maxTimeout: QUICK_MAX_TIMEOUT_MS }
+          );
+          await ensureBenchSocketioPort(bench.path, bench.httpPort ?? DEFAULT_HTTP_PORT, context, 'rm-dir', { projectName, runtimeCmd, runtimeEnv });
           if (bench.status === 'running') {
             const siteEnv: SiteCommandEnv = { projectName, benchPath: bench.path, runtimeCmd, runtimeEnv };
             await restartBenchProcesses(siteEnv, context).catch((err) =>
@@ -374,31 +408,15 @@ export const orchestrateSiteCleanCache = async (
     resource: { type: 'site', id: site.id },
     cancellable: false,
     cancellableAfterMs: TASK_CANCELLABLE_AFTER_MS,
-    onCancel: async (context) => {
-      context.log('info', 'Cancelling site cache cleaning...', 'clear-cache');
-    },
     run: async (context) => {
       try {
-        const projectName = getComposeProjectName(bench.id);
-        const command = getBinaryPath('docker-compose');
-        const runtimeEnv = await getRuntimeEnv();
-
-        context.startStep('clear-cache', 'Clearing site cache');
-        let args = composeBenchSiteArgs(projectName, site.name, ['clear-cache']);
-        let result = await execPromise(command, args, bench.path, (out) => context.log('info', out, 'clear-cache'), runtimeEnv, { idleTimeout: IDLE_TIMEOUT_MS, maxTimeout: MAX_WALL_CLOCK_MS });
-        
-        if (result.code !== 0) {
-           throw new Error(`clear-cache failed: ${result.stderr}`);
-        }
-
-        context.startStep('clear-website-cache', 'Clearing website cache');
-        args = composeBenchSiteArgs(projectName, site.name, ['clear-website-cache']);
-        result = await execPromise(command, args, bench.path, (out) => context.log('info', out, 'clear-website-cache'), runtimeEnv, { idleTimeout: IDLE_TIMEOUT_MS, maxTimeout: MAX_WALL_CLOCK_MS });
-        
-        if (result.code !== 0) {
-           throw new Error(`clear-website-cache failed: ${result.stderr}`);
-        }
-
+        const siteEnv: SiteCommandEnv = {
+          projectName: getComposeProjectName(bench.id),
+          benchPath: bench.path,
+          runtimeCmd: getBinaryPath('docker-compose'),
+          runtimeEnv: await getRuntimeEnv(),
+        };
+        await clearSiteCaches(context, site.name, siteEnv);
       } catch (error) {
         context.log('error', errorMessage(error));
         throw error;
@@ -428,22 +446,15 @@ export const orchestrateSiteMigrate = async (
     resource: { type: 'site', id: site.id },
     cancellable: false,
     cancellableAfterMs: MIGRATE_TASK_CANCELLABLE_AFTER_MS,
-    onCancel: async (context) => {
-      context.log('info', 'Cancelling site migration...', 'migrate');
-    },
     run: async (context) => {
       try {
-        const projectName = getComposeProjectName(bench.id);
-        const command = getBinaryPath('docker-compose');
-        const runtimeEnv = await getRuntimeEnv();
-
-        context.startStep('migrate', 'Migrating site');
-        const args = composeBenchSiteArgs(projectName, site.name, ['migrate']);
-        const result = await execPromise(command, args, bench.path, (out) => context.log('info', out, 'migrate'), runtimeEnv, { idleTimeout: IDLE_TIMEOUT_MS, maxTimeout: MAX_WALL_CLOCK_MS });
-        
-        if (result.code !== 0) {
-           throw new Error(`migrate failed: ${result.stderr}`);
-        }
+        const siteEnv: SiteCommandEnv = {
+          projectName: getComposeProjectName(bench.id),
+          benchPath: bench.path,
+          runtimeCmd: getBinaryPath('docker-compose'),
+          runtimeEnv: await getRuntimeEnv(),
+        };
+        await migrateSite(context, site.name, siteEnv);
       } catch (error) {
         context.log('error', errorMessage(error));
         throw error;
@@ -485,8 +496,12 @@ export const orchestrateSiteAppsUpdate = (
 ): void => {
   const taskRunner = getTaskRunner();
 
-  const installDelta = targetApps.filter((app) => !site.apps.includes(app));
-  const uninstallDelta = site.apps.filter((app) => !targetApps.includes(app));
+  const normalizedTarget = new Set(targetApps.map((app) => app.trim().toLowerCase()));
+  const normalizedExisting = new Set(site.apps.map((app) => app.trim().toLowerCase()));
+  const installDelta = targetApps.filter((app) => !normalizedExisting.has(app.trim().toLowerCase()));
+  const uninstallDelta = site.apps.filter(
+    (app) => app.trim().toLowerCase() !== 'frappe' && !normalizedTarget.has(app.trim().toLowerCase())
+  );
   
   if (installDelta.length === 0 && uninstallDelta.length === 0) return;
 
@@ -494,11 +509,18 @@ export const orchestrateSiteAppsUpdate = (
   const actionVerb = installDelta.length > 0 ? 'Install' : 'Uninstall';
   
   let recoveryEnv: SiteCommandEnv | null = null;
+  let cleanupCompleted = false;
   const attemptedInstalls: string[] = [];
   const attemptedUninstalls: string[] = [];
 
   const cleanupFailedSiteAppUpdate = async (context: TaskExecutionContext) => {
-    if (recoveryEnv && (attemptedInstalls.length > 0 || attemptedUninstalls.length > 0)) {
+    if (cleanupCompleted) return;
+    cleanupCompleted = true;
+    const toUninstall = [...attemptedInstalls];
+    const toReinstall = [...attemptedUninstalls];
+    attemptedInstalls.length = 0;
+    attemptedUninstalls.length = 0;
+    if (recoveryEnv && (toUninstall.length > 0 || toReinstall.length > 0)) {
       const logRecovery = (level: 'info' | 'warning', message: string) => {
         if (!context.signal.aborted) {
           context.log(level, message, 'rollback-apps');
@@ -507,10 +529,10 @@ export const orchestrateSiteAppsUpdate = (
 
       try {
         if (!context.signal.aborted) {
-          context.startStep('rollback-apps', 'Restoring previous site apps');
+          context.startStep('rollback-apps', 'Rollback apps');
         }
 
-        for (const app of [...attemptedInstalls].reverse()) {
+        for (const app of toUninstall.reverse()) {
           const rollbackResult = await execPromise(
             recoveryEnv.runtimeCmd,
             composeBenchSiteArgs(recoveryEnv.projectName, site.name, ['uninstall-app', app, '--yes', '--no-backup']),
@@ -524,7 +546,7 @@ export const orchestrateSiteAppsUpdate = (
           }
         }
 
-        for (const app of [...attemptedUninstalls].reverse()) {
+        for (const app of toReinstall.reverse()) {
           const rollbackResult = await execPromise(
             recoveryEnv.runtimeCmd,
             composeBenchSiteArgs(recoveryEnv.projectName, site.name, ['install-app', app]),
@@ -602,13 +624,29 @@ export const orchestrateSiteAppsUpdate = (
     },
     run: async (context) => {
       try {
-        context.startStep('apps', 'Updating site apps');
+        context.startStep('apps', 'Update apps');
         let bench = await dependencies.benches.findById(site.benchId);
         if (!bench) {
           throw new Error('Cannot update site apps: parent bench was not found.');
         }
 
         const customAppsList = dependencies.customApps?.findAll ? await dependencies.customApps.findAll() : [];
+
+        if (uninstallDelta.length > 0) {
+          const conflicts = await findDependentApps({
+            removingApps: uninstallDelta,
+            remainingApps: targetApps,
+            benchPath: bench.path,
+            appCatalogRepo: dependencies.appCatalog,
+            customAppsList,
+          });
+          if (conflicts.length > 0) {
+            const detail = conflicts
+              .map((c) => `"${c.appName}" is required by ${c.requiredBy.join(', ')}`)
+              .join('; ');
+            throw new Error(`Cannot uninstall app from site ${site.name}: ${detail}. Uninstall the dependent app(s) first.`);
+          }
+        }
 
         const runtimeCmd = getBinaryPath('docker-compose');
         const projectName = getComposeProjectName(site.benchId);
@@ -627,10 +665,11 @@ export const orchestrateSiteAppsUpdate = (
             installedApps: currentBench.apps ?? [],
             appCatalogRepo: dependencies.appCatalog,
             customAppsList,
-            onMissingRequiredApp: (dep, requiredBy) =>
+            onMissingRequiredApp: (dep, requiredBy, requiredBySource) =>
               autoAddMissingRequiredApp({
                 dep,
                 requiredBy,
+                requiredBySource,
                 benchBranch: resolveBenchBranch(currentBench.frappeVersion),
                 customAppsRepo: dependencies.customApps,
                 customAppsList,
@@ -671,14 +710,18 @@ export const orchestrateSiteAppsUpdate = (
             }
           }
 
-          context.startStep('install-apps', `Installing ${installDelta.length} app${installDelta.length === 1 ? '' : 's'} on ${site.name}`);
+          const orderedInstallQueue = plan.orderedApps.length > 0
+            ? plan.orderedApps.filter((slug) => !normalizedExisting.has(slug.trim().toLowerCase()))
+            : installDelta;
+          context.startStep('install-apps', `Install ${orderedInstallQueue.length} app${orderedInstallQueue.length === 1 ? '' : 's'}`);
 
-          for (const app of installDelta) {
+          for (const app of orderedInstallQueue) {
             context.throwIfCancelled();
             const customApp = customAppsList.find((c) => c.id === app || c.name === app);
             const appSlug = customApp ? customApp.name : app;
-            attemptedInstalls.push(appSlug);
             context.log('info', `Installing app ${appSlug} on ${site.name}`, 'install-apps');
+            // Track before execution because Frappe install-app can leave partial DB state when it fails.
+            attemptedInstalls.push(appSlug);
 
             const args = composeBenchSiteArgs(projectName, site.name, ['install-app', appSlug]);
 
@@ -701,14 +744,15 @@ export const orchestrateSiteAppsUpdate = (
         }
 
         if (uninstallDelta.length > 0) {
-          context.startStep('uninstall-apps', `Uninstalling ${uninstallDelta.length} app${uninstallDelta.length === 1 ? '' : 's'} from ${site.name}`);
+          context.startStep('uninstall-apps', `Uninstall ${uninstallDelta.length} app${uninstallDelta.length === 1 ? '' : 's'}`);
 
           for (const app of uninstallDelta) {
             context.throwIfCancelled();
             const customApp = customAppsList.find((c) => c.id === app || c.name === app);
             const appSlug = customApp ? customApp.name : app;
-            attemptedUninstalls.push(appSlug);
             context.log('info', `Uninstalling app ${appSlug} from ${site.name}`, 'uninstall-apps');
+            // Track before execution because partial uninstalls still need rollback recovery.
+            attemptedUninstalls.push(appSlug);
 
             // Proactively purge pending jobs to avoid QueueOverloaded errors in local dev environments
             const purgeArgs = composeBenchSiteArgs(projectName, site.name, ['purge-jobs']);
@@ -721,11 +765,11 @@ export const orchestrateSiteAppsUpdate = (
                 bench.path,
                 (out) => context.log('info', out, 'uninstall-apps'),
                 runtimeEnv,
-                { idleTimeout: IDLE_TIMEOUT_MS, maxTimeout: MAX_WALL_CLOCK_MS }
+                { idleTimeout: QUICK_IDLE_TIMEOUT_MS, maxTimeout: QUICK_MAX_TIMEOUT_MS }
               );
             } catch (err) {
               // Ignore failure of purge-jobs (e.g. if the command is not supported on older frappe versions)
-              context.log('warning', `Failed to purge jobs: ${String(err)}`, 'uninstall-apps');
+              context.log('warning', `Failed to purge jobs: ${errorMessage(err)}`, 'uninstall-apps');
             }
 
             const args = composeBenchSiteArgs(projectName, site.name, ['uninstall-app', appSlug, '--yes', '--no-backup']);
@@ -795,7 +839,6 @@ export const orchestrateSiteAppsUpdate = (
         if (!context.signal.aborted) {
           context.log('error', `Failed to update site apps: ${errorMessage(error)}`, 'apps');
         }
-        await dependencies.sites.update(site.id, { status: site.status });
         throw error;
       }
     },

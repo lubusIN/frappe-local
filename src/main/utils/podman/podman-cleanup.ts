@@ -30,33 +30,31 @@ export const cleanupPodmanResources = async (
   timeoutConfig: { idleTimeout?: number; maxTimeout?: number },
   logger?: CleanupLogger
 ): Promise<void> => {
-  const containerIds = await listPodmanResources(podmanBinary, filterArgs.containers, runtimeEnv, timeoutConfig);
-  if (containerIds.length > 0) {
-    try {
-      await execPromise(podmanBinary, ['rm', '-f', ...containerIds], undefined, (out) => logger?.info(out), runtimeEnv, timeoutConfig);
-      logger?.info(`Removed ${containerIds.length} lingering containers`);
-    } catch (error) {
-      logger?.warn(`Failed to remove lingering containers: ${errorMessage(error)}`);
-    }
-  }
+  const targets = [
+    { label: 'containers', listArgs: filterArgs.containers, removeArgs: ['rm', '-f'] },
+    { label: 'volumes', listArgs: filterArgs.volumes, removeArgs: ['volume', 'rm', '-f'] },
+    { label: 'networks', listArgs: filterArgs.networks, removeArgs: ['network', 'rm'] },
+  ];
 
-  const volumeNames = await listPodmanResources(podmanBinary, filterArgs.volumes, runtimeEnv, timeoutConfig);
-  if (volumeNames.length > 0) {
+  for (const target of targets) {
+    const ids = await listPodmanResources(podmanBinary, target.listArgs, runtimeEnv, timeoutConfig);
+    if (ids.length === 0) continue;
     try {
-      await execPromise(podmanBinary, ['volume', 'rm', '-f', ...volumeNames], undefined, (out) => logger?.info(out), runtimeEnv, timeoutConfig);
-      logger?.info(`Removed ${volumeNames.length} lingering volumes`);
+      const result = await execPromise(
+        podmanBinary,
+        [...target.removeArgs, ...ids],
+        undefined,
+        (out) => logger?.info(out),
+        runtimeEnv,
+        timeoutConfig
+      );
+      if (result.code === 0) {
+        logger?.info(`Removed ${ids.length} lingering ${target.label}`);
+      } else {
+        logger?.warn(`Failed to remove some lingering ${target.label}: ${(result.stderr || result.stdout || `exit code ${result.code}`).trim()}`);
+      }
     } catch (error) {
-      logger?.warn(`Failed to remove lingering volumes: ${errorMessage(error)}`);
-    }
-  }
-
-  const networkNames = await listPodmanResources(podmanBinary, filterArgs.networks, runtimeEnv, timeoutConfig);
-  if (networkNames.length > 0) {
-    try {
-      await execPromise(podmanBinary, ['network', 'rm', ...networkNames], undefined, (out) => logger?.info(out), runtimeEnv, timeoutConfig);
-      logger?.info(`Removed ${networkNames.length} lingering networks`);
-    } catch (error) {
-      logger?.warn(`Failed to remove lingering networks: ${errorMessage(error)}`);
+      logger?.warn(`Failed to remove lingering ${target.label}: ${errorMessage(error)}`);
     }
   }
 };
@@ -71,9 +69,11 @@ export const projectFilterArgs = (projectName: string) => {
   };
 };
 
+const escapeRegex = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
 /** Build filter args for resources matching a name prefix. */
 export const nameFilterArgs = (prefix: string) => ({
-  containers: ['ps', '-a', '--filter', `name=${prefix}`, '--format', '{{.ID}}'],
-  volumes: ['volume', 'ls', '--filter', `name=${prefix}`, '--format', '{{.Name}}'],
-  networks: ['network', 'ls', '--filter', `name=${prefix}`, '--format', '{{.Name}}'],
+  containers: ['ps', '-a', '--filter', `name=^${escapeRegex(prefix)}`, '--format', '{{.ID}}'],
+  volumes: ['volume', 'ls', '--filter', `name=^${escapeRegex(prefix)}`, '--format', '{{.Name}}'],
+  networks: ['network', 'ls', '--filter', `name=^${escapeRegex(prefix)}`, '--format', '{{.Name}}'],
 });
