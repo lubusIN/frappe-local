@@ -261,9 +261,10 @@ const onCheckForUpdates = async () => {
       isUpdateAvailable.value = true;
       toast.info('Update Available', { description: result.message });
     } else if (result.status === 'up-to-date') {
-      updateMessage.value = 'You are on the latest version.';
+      const message = result.message || 'You are on the latest version.';
+      updateMessage.value = message;
       updateStatusTone.value = 'success';
-      toast.success('Up to date', { description: 'No updates available.' });
+      toast.success('Up to date', { description: message });
     } else {
       updateMessage.value = result.message;
       updateStatusTone.value = 'info';

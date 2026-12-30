@@ -63,12 +63,14 @@ export const configureUpdater = (settings: Settings | null): void => {
         repo: 'frappe-local',
       });
     } else {
-      autoUpdater.channel = 'dev';
+      // GitHub-provider electron-builder emits latest*.yml even for prerelease versions,
+      // so new dev-channel installs read latest*.yml from the rolling dev release.
+      autoUpdater.channel = 'latest';
       autoUpdater.allowPrerelease = true;
       autoUpdater.setFeedURL({
         provider: 'generic',
         url: 'https://github.com/lubusIN/frappe-local/releases/download/dev',
-        channel: 'dev'
+        channel: 'latest',
       });
     }
 

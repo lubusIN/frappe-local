@@ -126,8 +126,97 @@ jobs:
         uses: actions/download-artifact@v7
         with:
           pattern: frappe-local-*
-          path: release-assets
-          merge-multiple: true
+          path: downloaded-artifacts
+
+      - name: Prepare Release Assets and Merge macOS Update Metadata
+        env:
+          RELEASE_TAG: ${{ inputs.tag_name || github.event.release.tag_name }}
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const path = require("node:path");
+
+            const srcRoot = "downloaded-artifacts";
+            const outDir = "release-assets";
+            fs.mkdirSync(outDir, { recursive: true });
+
+            const macMetadataFiles = [];
+            const dirs = fs.readdirSync(srcRoot, { withFileTypes: true }).filter((d) => d.isDirectory());
+
+            for (const dir of dirs) {
+              const dirPath = path.join(srcRoot, dir.name);
+              for (const entry of fs.readdirSync(dirPath)) {
+                const fullPath = path.join(dirPath, entry);
+                if (entry === "latest-mac.yml") {
+                  macMetadataFiles.push({ dir: dir.name, content: fs.readFileSync(fullPath, "utf8") });
+                } else {
+                  fs.copyFileSync(fullPath, path.join(outDir, entry));
+                }
+              }
+            }
+
+            if (macMetadataFiles.length === 1) {
+              fs.writeFileSync(path.join(outDir, "latest-mac.yml"), macMetadataFiles[0].content);
+            } else if (macMetadataFiles.length > 1) {
+              macMetadataFiles.sort((a, b) => a.dir.localeCompare(b.dir));
+              const parseMacYml = (text) => {
+                const lines = text.replace(/\r\n/g, "\n").split("\n");
+                const filesIdx = lines.findIndex((l) => l.trim() === "files:");
+                if (filesIdx === -1) return null;
+                let endIdx = filesIdx + 1;
+                while (endIdx < lines.length && (/^\s+/.test(lines[endIdx]) || lines[endIdx].trim() === "")) {
+                  endIdx++;
+                }
+                const header = lines.slice(0, filesIdx).join("\n");
+                const footer = lines.slice(endIdx).filter((l) => l.trim() !== "").join("\n");
+                const entries = [];
+                let current = null;
+                for (const line of lines.slice(filesIdx + 1, endIdx)) {
+                  if (line.trim() === "") continue;
+                  if (/^\s*-\s+url:/.test(line)) {
+                    if (current) entries.push(current.join("\n"));
+                    current = [line];
+                  } else if (current) {
+                    current.push(line);
+                  }
+                }
+                if (current) entries.push(current.join("\n"));
+                return { header, entries, footer };
+              };
+
+              const parsed = macMetadataFiles.map((f) => parseMacYml(f.content)).filter(Boolean);
+              if (parsed.length !== macMetadataFiles.length) {
+                throw new Error("Failed to parse one or more latest-mac.yml files for merging.");
+              }
+              const seen = new Set();
+              const mergedEntries = [];
+              for (const item of parsed) {
+                for (const entry of item.entries) {
+                  const match = entry.match(/url:\s*(.+)/);
+                  const key = match ? match[1].trim() : entry;
+                  if (!seen.has(key)) {
+                    seen.add(key);
+                    mergedEntries.push(entry);
+                  }
+                }
+              }
+              const base = parsed[0];
+              const merged = `${base.header}\nfiles:\n${mergedEntries.join("\n")}\n${base.footer}\n`;
+              fs.writeFileSync(path.join(outDir, "latest-mac.yml"), merged);
+            }
+
+            // Temporarily mirror latest*.yml -> dev*.yml on the rolling dev release so
+            // older builds (e.g. 20261227) that request dev-*.yml can still update.
+            if (process.env.RELEASE_TAG === "dev") {
+              for (const entry of fs.readdirSync(outDir)) {
+                if (/^latest.*\.yml$/.test(entry)) {
+                  const devName = entry.replace(/^latest/, "dev");
+                  fs.copyFileSync(path.join(outDir, entry), path.join(outDir, devName));
+                  console.log(`Mirrored ${entry} -> ${devName}`);
+                }
+              }
+            }
+          '
 
       - name: Upload Release Assets
         uses: softprops/action-gh-release@v3
